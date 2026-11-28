@@ -9,6 +9,7 @@ from anomaly_detection.lab.injector import (
     SUBTLE_SPECS,
     Event,
     build_banded_schedule,
+    build_sparse_schedule,
     draw_params,
     write_labels,
 )
@@ -132,3 +133,64 @@ def test_slice_run_cuts_blocks_into_continuous_runs_and_measures_effects(tmp_pat
     ]
     assert ts == sorted(ts) and ts[0] == 1000 and ts[-1] == 2195  # warm-up, then block 2 moved
     assert set(ts) == set(range(1000, 2200, 5))
+
+
+def test_sparse_schedule_uses_every_cell_once_per_cycle_and_keeps_the_gap():
+    sc = ("a", "b", "a:subtle", "b:subtle", "c", "c:subtle")
+    bands = {"peak": (0.5, 0.9), "trough": (0.0, 0.4)}
+    days = [3600.0 * d for d in range(8)]
+    ev = build_sparse_schedule(days, 3600, bands, sc, 3, (60, 100), 200, seed=5)
+    assert len(ev) == 8 * 3
+    for cycle in (ev[:12], ev[12:]):  # 12 cells, 4 days of 3 events
+        cells = {(e.scenario, e.severity, e.band) for e in cycle}
+        assert len(cells) == 12
+    for d in range(8):
+        today = [e for e in ev if e.start // 3600 == d]
+        assert len(today) == 3 and {e.band for e in today} == {"peak", "trough"}
+    ordered = sorted(ev, key=lambda e: e.start)
+    assert all(b.start - a.end >= 200 for a, b in itertools.pairwise(ordered))
+    with pytest.raises(ValueError, match="split"):
+        build_sparse_schedule(days, 3600, bands, sc, 5, (60, 100), 200, seed=5)
+
+
+def test_dry_run_with_per_day_lists_the_sparse_schedule(tmp_path, capsys):
+    hourly = np.tile(np.r_[np.full(8, 10.0), np.full(8, 100.0), np.full(8, 50.0)], 12)
+    npz = tmp_path / "t.npz"
+    np.savez(npz, hourly=hourly, gen=np.array([2, 8, 60] * 10), t=np.zeros(1))
+    argv = [
+        "--trace", str(npz), "--labels", str(tmp_path / "l.json"), "--epoch", "0",
+        "--day-seconds", "3600", "--warmup-days", "2", "--inject-days", "8", "--block-days", "4",
+        "--band-hours", "8", "--subtle", "--min-duration", "100", "--max-duration", "150",
+        "--min-gap", "300", "--per-day", "4", "--scenarios", "request_drop,output_length_drop",
+        "--params", json.dumps({"throughput_drop:subtle": {"duty_by_band": {}}}),
+        "--dry-run",
+    ]  # fmt: skip
+    assert injector.main(argv) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 8 * 4 and sum(" run1 " in x for x in out) == 16
+
+
+def test_slice_run_adds_the_effect_against_the_same_time_of_day_on_other_days(tmp_path):
+    from anomaly_detection.lab import slice_run
+
+    day, step = 600, 5
+    meta = {"epoch": 1000.0, "day_seconds": day, "warmup_days": 2, "block_days": 1,
+            "eval_start": 2200.0}  # fmt: skip
+    rows = ["timestamp,labels,value"]
+    for t in range(1000, 1000 + 4 * day, step):
+        tod = (t - 1000) % day
+        v = 10.0 + (10.0 if tod >= 300 else 0.0)  # the daily cycle doubles the rate at 300 s
+        if 3050 <= t < 3150:
+            v *= 0.5  # fault on the last day
+        rows.append(f'{t},"signal=""request_rate""",{v}'.replace('""', '"'))
+    (tmp_path / "signals.csv").write_text("\n".join(rows))
+    ev = [
+        Event("request_drop", 3050, 3150, actual_start=3050, actual_end=3150, status="completed",
+              band="peak", block=2, severity="subtle", target=[0.4, 0.6]),
+    ]  # fmt: skip
+    write_labels(tmp_path / "labels.json", meta, ev)
+    out = tmp_path / "out"
+    assert slice_run.main(["--dump-dir", str(tmp_path), "--out-root", str(out)]) == 0
+    e = json.loads((out / "run2" / "labels.json").read_text())["events"][0]
+    # the 180 s before the event is the low half of the cycle, so the plain ratio is 1.0
+    assert e["effect"] == 1.0 and e["effect_ref"] == 0.5 and e["in_target_ref"] is True

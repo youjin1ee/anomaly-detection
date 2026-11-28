@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from .base import ModelOutput, check_params, logistic, register_model
+from .hold import HOLD_PARAMS, HoldGate
 
 
 class AwsRcfUnavailable(RuntimeError):
@@ -164,6 +165,12 @@ class AwsRcfModel:
                        the library itself, 0 for a normal sample and up to 1 (default ratio)
     reference_window   samples of the trailing median used as `expected` when the library
                        gives none (default 60)
+    hold               mode rcf only: a sample that scores at or above the 0.99 quantile of the
+                       model's own recent scores is scored but not added to the forest, for at
+                       most `hold_max_seconds` (default 6 hours) per run. See hold.py. The
+                       Java bridge skips the update itself (the `hold` argument of `U`);
+                       trcf and caster have no score-only path in the library's
+                       parkservices classes and reject it (default false)
     """
 
     _ALLOWED: ClassVar[set[str]] = {
@@ -181,6 +188,7 @@ class AwsRcfModel:
         "threshold_width",
         "score_from",
         "reference_window",
+        *HOLD_PARAMS,
     }
 
     def __init__(
@@ -200,6 +208,10 @@ class AwsRcfModel:
         threshold_width: float = 0.25,
         score_from: str = "ratio",
         reference_window: int = 60,
+        hold: bool = False,
+        hold_max_seconds: float | None = None,
+        hold_quantile: float | None = None,
+        interval: float = 60.0,
     ):
         if mode not in ("rcf", "trcf", "caster"):
             raise ValueError("mode must be rcf, trcf or caster")
@@ -207,6 +219,11 @@ class AwsRcfModel:
             raise ValueError("calibration must be none, minimal or simple")
         if score_from not in ("ratio", "grade"):
             raise ValueError("score_from must be ratio or grade")
+        if hold and mode != "rcf":
+            raise ValueError("hold needs mode rcf")
+        self._gate = HoldGate.from_params(
+            hold, interval, max_hold=hold_max_seconds, quantile=hold_quantile
+        )
         self._mode = mode
         self._from = score_from
         self._div = score_div if score_div else math.log2(sample_size)
@@ -238,8 +255,14 @@ class AwsRcfModel:
 
     def update(self, timestamp: float, value: float) -> ModelOutput | None:
         self.samples += 1
-        reply = self._bridge.call(f"U {self._sid} {int(timestamp)} {value!r}")
-        _, raw_s, grade_s, thr_s, exp_s, lo_s, up_s, ready_s = reply.split()
+        gate = self._gate
+        # The gate works on the model score; the bridge compares raw scores.
+        hold_at = ""
+        if gate is not None:
+            at = gate.limit(timestamp) * self._div
+            hold_at = " Infinity" if math.isinf(at) else f" {at!r}"
+        reply = self._bridge.call(f"U {self._sid} {int(timestamp)} {value!r}{hold_at}")
+        _, raw_s, grade_s, thr_s, exp_s, lo_s, up_s, ready_s, held_s = reply.split()
         raw, grade, thr = float(raw_s), float(grade_s), float(thr_s)
         expected, lower, upper = _f(exp_s), _f(lo_s), _f(up_s)
         recent = self._recent
@@ -250,6 +273,8 @@ class AwsRcfModel:
         self.grade = grade
         if self._mode == "rcf":
             score = min(1.0, max(0.0, raw / self._div))
+            if gate is not None:
+                gate.observe(timestamp, score, held_s == "1")
         elif self._from == "grade":
             score = min(1.0, max(0.0, grade))
         else:
@@ -274,7 +299,7 @@ def _median(values: deque[float]) -> float:
 
 def _factory(params: dict[str, Any], interval: float, seed: int) -> AwsRcfModel:
     check_params("awsrcf", params, AwsRcfModel._ALLOWED)
-    return AwsRcfModel(seed=seed, **params)
+    return AwsRcfModel(seed=seed, interval=interval, **params)
 
 
 register_model("awsrcf", _factory)

@@ -18,18 +18,22 @@ import java.util.Map;
  *
  * <pre>
  * NEW  sid mode key=value ...   -> OK | ERR message          mode: rcf | trcf | caster
- * U    sid timestamp value      -> R score grade threshold expected lower upper ready
+ * U    sid timestamp value [hold]  -> R score grade threshold expected lower upper ready held
  * DEL  sid                      -> OK
  * MEM                           -> M usedBytes (after a full GC)
  * QUIT
  * </pre>
+ *
+ * `hold` (mode rcf only) is a raw score: the sample is scored but not added to the forest when
+ * its score is at or above it; `held` in the reply is 1 then. Without `hold` every sample is
+ * added and `held` is 0.
  *
  * Numbers are plain decimal text, NaN is written as "nan".
  */
 public final class AwsRcfBridge {
 
     interface Series {
-        String step(long timestamp, double value);
+        String step(long timestamp, double value, double holdAt);
     }
 
     private static String num(double x) {
@@ -58,7 +62,7 @@ public final class AwsRcfBridge {
         }
 
         @Override
-        public String step(long ts, double v) {
+        public String step(long ts, double v, double holdAt) {
             double[] point = {v};
             boolean ready = forest.isOutputReady();
             double score = 0.0;
@@ -66,8 +70,12 @@ public final class AwsRcfBridge {
                 score = forest.getAnomalyScore(forest.transformToShingledPoint(
                         new float[] {(float) v}));
             }
-            forest.update(point);
-            return "R " + num(score) + " 0 nan nan nan nan " + (ready ? 1 : 0);
+            boolean held = ready && score >= holdAt;
+            if (!held) {
+                forest.update(point);
+            }
+            return "R " + num(score) + " 0 nan nan nan nan " + (ready ? 1 : 0) + " "
+                    + (held ? 1 : 0);
         }
     }
 
@@ -122,7 +130,10 @@ public final class AwsRcfBridge {
         }
 
         @Override
-        public String step(long ts, double v) {
+        public String step(long ts, double v, double holdAt) {
+            if (holdAt != Double.POSITIVE_INFINITY) {
+                throw new IllegalArgumentException("hold is only available in mode rcf");
+            }
             // The band for this sample is the forecast made after the previous one.
             double expected = nextExpected;
             double lower = nextLower;
@@ -140,7 +151,7 @@ public final class AwsRcfBridge {
             boolean ready = d.getRCFScore() > 0 || d.getThreshold() > 0;
             return "R " + num(d.getRCFScore()) + " " + num(d.getAnomalyGrade()) + " "
                     + num(d.getThreshold()) + " " + num(expected) + " " + num(lower) + " "
-                    + num(upper) + " " + (ready ? 1 : 0);
+                    + num(upper) + " " + (ready ? 1 : 0) + " 0";
         }
     }
 
@@ -186,7 +197,9 @@ public final class AwsRcfBridge {
                         throw new IllegalArgumentException("unknown series " + parts[1]);
                     }
                     reply = s.step((long) Double.parseDouble(parts[2]),
-                            Double.parseDouble(parts[3]));
+                            Double.parseDouble(parts[3]),
+                            parts.length > 4 ? Double.parseDouble(parts[4])
+                                    : Double.POSITIVE_INFINITY);
                     break;
                 }
                 case "DEL":

@@ -109,3 +109,19 @@ def test_java_comes_from_env_then_bundled_jdk_then_path(tmp_path, monkeypatch):
     assert awsrcf_mod._find_java() == str(jdk / "java")
     monkeypatch.setenv("ANOMALY_AWSRCF_JAVA", "/x/java")
     assert awsrcf_mod._find_java() == "/x/java"
+
+
+@needs_jvm
+def test_hold_does_not_learn_a_repeated_failure():
+    base = {"mode": "rcf", "shingle_size": 1, "num_trees": 50, "sample_size": 128}
+    x = [
+        v + (40.0 if 900 <= i < 960 or 1100 <= i < 1160 else 0.0)
+        for i, (_, v) in enumerate(_series(1500))
+    ]
+    peak = {}
+    for hold in (False, True):
+        m = create_model("awsrcf", {**base, "hold": hold}, 300.0, seed=1)
+        outs = [m.update(300.0 * i, v) for i, v in enumerate(x)]
+        m.close()
+        peak[hold] = max(o.score for o in outs[1100:1160] if o is not None)
+    assert peak[True] > peak[False]

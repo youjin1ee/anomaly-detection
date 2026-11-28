@@ -20,6 +20,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from .base import ModelOutput, check_params, logistic, register_model
+from .hold import HOLD_PARAMS, HoldGate
 
 with warnings.catch_warnings():
     # rrcf imports pkg_resources, which is deprecated in setuptools.
@@ -44,6 +45,10 @@ class RCFModel:
     score_mid          CoDisp divided by the reference at which score is 0.5 (default 2.0)
     min_scale_ratio    floor of the normalisation scale as a fraction of the median
                        (default 0.02)
+    hold               pause learning while the score is at or above the 0.99 quantile of the
+                       model's own recent scores, for at most `hold_max_seconds` (default 6
+                       hours) per run; a held sample is not kept in the forest, the
+                       normalisation history or the CoDisp history. See hold.py (default false)
 
     Some series (a counter that creeps up, a gauge that is almost flat) make rrcf build a
     chain-shaped tree that exceeds the recursion limit. The forest is then rebuilt from
@@ -61,6 +66,7 @@ class RCFModel:
         "score_ref_quantile",
         "score_mid",
         "min_scale_ratio",
+        *HOLD_PARAMS,
     }
 
     def __init__(
@@ -76,6 +82,10 @@ class RCFModel:
         score_ref_quantile: float = 0.99,
         score_mid: float = 2.0,
         min_scale_ratio: float = 0.02,
+        hold: bool = False,
+        hold_max_seconds: float | None = None,
+        hold_quantile: float | None = None,
+        interval: float = 60.0,
     ):
         if shingle_size < 1 or num_trees < 1 or sample_size < 8:
             raise ValueError("shingle_size >= 1, num_trees >= 1 and sample_size >= 8 required")
@@ -87,6 +97,9 @@ class RCFModel:
         self._mid = score_mid
         self._min_ratio = min_scale_ratio
         self._seed = seed
+        self._gate = HoldGate.from_params(
+            hold, interval, max_hold=hold_max_seconds, quantile=hold_quantile
+        )
         self._num_trees = num_trees
         self.resets = 0
         self._trees: list[rrcf.RCTree] = []
@@ -122,9 +135,9 @@ class RCFModel:
             1e-12,
         )
         expected = float(np.median(arr[-self._ref_window :]))
-        hist.append(value)
         self._norm.append((value - loc) / scale)
         if len(self._norm) < self._shingle:
+            hist.append(value)
             return None
 
         point = np.fromiter(self._norm, dtype=float, count=self._shingle)
@@ -134,12 +147,21 @@ class RCFModel:
             point = np.concatenate(
                 [point, self._tw * np.array([np.sin(day), np.cos(day), np.sin(week), np.cos(week)])]
             )
+        score, held = self._forest_step(point, timestamp)
+        if not held:  # the normalisation follows what the model learns
+            hist.append(value)
+        return None if score is None else ModelOutput(score, expected)
 
+    def _forest_step(self, point: np.ndarray, timestamp: float) -> tuple[float | None, bool]:
+        """Insert, score and, unless the sample is held, keep it. (score or None, held)."""
         idx = self._next_index
         self._next_index += 1
+        gate = self._gate
         total = 0.0
+        # Without a gate the oldest point leaves first, as always. With one the forest holds
+        # one point more while the new one is scored, and the old one leaves only if it stays.
         evict = len(self._indices) >= self._size
-        old = self._indices.popleft() if evict else None
+        old = self._indices.popleft() if evict and gate is None else None
         try:
             for tree in self._trees:
                 if old is not None:
@@ -149,23 +171,39 @@ class RCFModel:
         except RecursionError:
             self.resets += 1
             self._new_forest()
-            return None
-        self._indices.append(idx)
+            return None, False
         codisp = total / len(self._trees)
 
-        ready = len(self._indices) >= self._size and len(self._codisp) >= 50
+        if gate is None:
+            self._indices.append(idx)
+        n_kept = len(self._indices) + (gate is not None)  # counting the new point either way
+        ready = n_kept >= self._size and len(self._codisp) >= 50
         ref = float(np.quantile(np.fromiter(self._codisp, float), self._q)) if ready else 0.0
-        self._codisp.append(codisp)
-        if not ready:
-            return None
-        ratio = codisp / max(ref, 1e-9)
-        score = logistic((ratio - self._mid) / (self._mid / 4.0))
-        return ModelOutput(score, expected)
+        score = None
+        if ready:
+            score = logistic((codisp / max(ref, 1e-9) - self._mid) / (self._mid / 4.0))
+        held = False
+        if gate is not None:
+            held = score is not None and score >= gate.limit(timestamp)
+            if score is not None:
+                gate.observe(timestamp, score, held)
+            if held:
+                for tree in self._trees:
+                    tree.forget_point(idx)
+            else:
+                if evict:
+                    gone = self._indices.popleft()
+                    for tree in self._trees:
+                        tree.forget_point(gone)
+                self._indices.append(idx)
+        if not held:
+            self._codisp.append(codisp)
+        return score, held
 
 
 def _factory(params: dict[str, Any], interval: float, seed: int) -> RCFModel:
     check_params("rcf", params, RCFModel._ALLOWED)
-    return RCFModel(seed=seed, **params)
+    return RCFModel(seed=seed, interval=interval, **params)
 
 
 register_model("rcf", _factory)

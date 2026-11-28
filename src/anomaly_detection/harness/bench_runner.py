@@ -28,6 +28,7 @@ from .bench_data import STEP_SECONDS
 from .nab_runner import model_params
 
 STREAM_MODELS = ("seasonal", "rcf", "awsrcf-nab", "awsrcf", "subpca")
+HOLD_MODELS = tuple(m + "+hold" for m in ("awsrcf-nab", "subpca", "rcf", "seasonal"))  # hold.py
 BENCH_MODELS = ("fixed", "fixed-tight", *STREAM_MODELS, "tspulse", "toto-4m")
 FIXED_MARGIN = {"fixed": 0.5, "fixed-tight": 0.0}
 # train rows fed before the first test row, None meaning all of them. The models with a finite
@@ -55,9 +56,10 @@ def fixed_scores(train: np.ndarray, test: np.ndarray, margin: float) -> np.ndarr
 def stream_params(name: str) -> tuple[str, dict[str, Any]]:
     """(registered kind, params) of a streaming model for 60 second data."""
     params = model_params(name, STEP_SECONDS, 10**6)
-    if name in ("rcf", "awsrcf"):
+    base = name.removesuffix("+hold")
+    if base in ("rcf", "awsrcf"):
         params["sample_size"] = 1024
-    kind = "awsrcf" if name.startswith("awsrcf") else name
+    kind = "awsrcf" if base.startswith("awsrcf") else base
     return kind, params
 
 
@@ -129,7 +131,7 @@ def score_dim(
     """Scores of the test rows of one dimension (float32, NaN where the model gave none)."""
     if name in FIXED_MARGIN:
         return fixed_scores(train, test, FIXED_MARGIN[name])
-    tail = WARMUP_TAIL.get(name)
+    tail = WARMUP_TAIL.get(name.removesuffix("+hold"))
     if tail is not None:
         train, train_ts = train[-tail:], train_ts[-tail:]
     if name in ("tspulse", "toto-4m"):

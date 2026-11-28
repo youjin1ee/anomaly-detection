@@ -26,7 +26,7 @@ from .bench_metrics import (
     pa_oracle_f1,
     server_scores,
 )
-from .bench_runner import BENCH_MODELS, Job, run_jobs, score_path, stratified_subset
+from .bench_runner import BENCH_MODELS, HOLD_MODELS, Job, run_jobs, score_path, stratified_subset
 from .metrics import Summary
 
 SUBSETS = {"all": None, "s8": 8, "s3": 3}  # s3 is chosen inside s8, so the sets are nested
@@ -81,8 +81,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     key = dataset_key(args.dataset, args.test_rows)
     models = [x for x in args.models.split(",") if x]
     for x in models:
-        if x not in BENCH_MODELS:
-            raise SystemExit(f"unknown model {x!r}; known: {', '.join(BENCH_MODELS)}")
+        if x not in (*BENCH_MODELS, *HOLD_MODELS):
+            raise SystemExit(f"unknown model {x!r}; known: {', '.join(BENCH_MODELS + HOLD_MODELS)}")
     jobs: list[Job] = []
     points = 0
     for m in machines:
@@ -246,7 +246,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         scope = load_machines(args.dataset, args.data_dir, args.test_rows, sub)
         names = {m.name for m in scope}
         rows = []
-        for model in (*BENCH_MODELS, "random"):
+        for model in (*BENCH_MODELS, *HOLD_MODELS, "random"):
             r = evaluate_scope(args.out, key, args.dataset, scope, model)
             if r is not None:
                 rows.append(r)

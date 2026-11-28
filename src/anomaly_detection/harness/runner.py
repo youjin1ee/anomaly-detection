@@ -37,7 +37,16 @@ BUILTIN_MODELS: dict[str, tuple[str, dict[str, Any]]] = {
             "score_div": 8.0,
         },
     ),
+    "subpca": ("subpca", {}),
 }
+# `+hold`: the same model with the new-normal guard (models/hold.py), under its own name so
+# its scores are cached next to the plain ones.
+HOLD_SUFFIX = "+hold"
+for _name in ("awsrcf-nab", "subpca", "rcf", "seasonal"):
+    BUILTIN_MODELS[_name + HOLD_SUFFIX] = (
+        BUILTIN_MODELS[_name][0],
+        {**BUILTIN_MODELS[_name][1], "hold": True},
+    )
 
 
 @dataclass(frozen=True)

@@ -48,6 +48,29 @@ ENSEMBLES: tuple[EnsembleSpec, ...] = (
     # comparison only: seasonal is not in the default composition
     EnsembleSpec("or3+seasonal", (*BASE, "seasonal")),
 )
+GATES = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)  # daily strength thresholds of the m6 suite
+GATE_MODES = ("mean4", "w3", "only")
+
+
+def gate_name(mode: str, gate: float) -> str:
+    return f"pr-{mode}@{gate:g}"
+
+
+def routing_specs() -> list[EnsembleSpec]:
+    """Periodic routing candidates against the recommended mean3+rules and seasonal alone."""
+    base = [
+        EnsembleSpec("seasonal", ("seasonal",)),
+        EnsembleSpec("mean3", BASE, "mean"),
+        EnsembleSpec("mean3+rules", BASE, "mean", rules=True),
+    ]
+    gated = [
+        EnsembleSpec(gate_name(m, g), BASE, "mean", rules=True, gate=g, gate_mode=m)
+        for m in GATE_MODES
+        for g in GATES
+    ]
+    return [*base, *gated]
+
+
 ABLATION = ("or3", "or3+rules")  # also run without tail extrapolation (suffix @max)
 
 
@@ -75,6 +98,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     models_all = ["fixed", "seasonal", "subpca", "awsrcf-nab", "awsrcf"]
 
     def plans(models: list[str]):
+        if a.suite == "m6":
+            return [(cfg, routing_specs(), "")]
         sp = specs_for(models)
         ab = [s for s in sp if s.name in ABLATION]
         return [(cfg, sp, ""), (replace(cfg, extrapolate=False), ab, "@max")]
@@ -98,9 +123,15 @@ def cmd_run(a: argparse.Namespace) -> int:
         evaluate_units(
             qa_units(a.qa_dumps, a.qa_cache, models_all, a.cal_days), plans(models_all), agg
         )
-    for name, d in parse_pairs(a.lab_dir).items():
+    for item in a.lab_dir:  # the same name more than once pools the runs into one dataset
+        name, _, d = item.partition("=")
+        d = Path(d)
         evaluate_units(lab_units(name, d, models_all, a.cal_lab_days), plans(models_all), agg)
-    out = {"config": {k: str(v) for k, v in vars(cfg).items()}, "results": agg.results()}
+    out = {
+        "config": {k: str(v) for k, v in vars(cfg).items()},
+        "results": agg.results(),
+        "periods": agg.period_summary(),
+    }
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(out, indent=1))
     print("done", flush=True)
@@ -120,10 +151,9 @@ def _avg(results: dict, datasets: list[str], spec: str, stage: str, key: str) ->
 def summary(results: dict) -> str:
     """Macro average over the datasets: F1 and detection on labelled ones, pooled false alarms
     per unit day and the share of units within the budget on unlabelled ones."""
-    lab = [
-        d for d, sp in results.items() if "recall" in next(iter(next(iter(sp.values())).values()))
-    ]
-    unl = [d for d in results if d not in lab]
+    top = [d for d in results if "/" not in d]  # size parts are not datasets of their own
+    lab = [d for d in top if "recall" in next(iter(next(iter(results[d].values())).values()))]
+    unl = [d for d in top if d not in lab]
     names = list(results[next(iter(results))])
     out = [f"\n### macro average (labelled: {', '.join(lab)}; unlabelled: {', '.join(unl)})\n"]
     for stage in STAGES:
@@ -189,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--cal-lab-days", type=float, default=2.0)
     r.add_argument("--budget-ai", type=float, default=1.0)
     r.add_argument("--budget-human", type=float, default=0.1)
+    r.add_argument("--suite", choices=("m5", "m6"), default="m5")
     r.add_argument("--min-cal", type=int, default=100)
     r.add_argument("--nab-dir", type=Path)
     r.add_argument("--nab-score", action="append", default=[], metavar="MODEL=FILE")

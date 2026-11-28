@@ -49,6 +49,10 @@ def case_counts(
     return detected, len(used), len(fires) - len(used), delays
 
 
+def _covered(events: list[tuple[int, int]], f: int, grace: int) -> bool:
+    return any(start <= f <= end + grace for start, end in events)
+
+
 @dataclass
 class StageAgg:
     units: int = 0
@@ -112,25 +116,52 @@ class Aggregator:
     def __init__(self) -> None:
         self.cells: dict[tuple[str, str, str], StageAgg] = defaultdict(StageAgg)
         self.labelled: dict[str, bool] = {}
+        self.periods: dict[str, list[float]] = defaultdict(list)  # daily strength per series
 
     def add_unit(self, unit: Unit, spec_name: str, score: UnitScore, cfg: EnsembleConfig) -> None:
-        self.labelled[unit.dataset] = unit.events is not None
+        """A unit with sizes also counts into `<dataset>/<size>`: there the events of the other
+        sizes are not scored, and an alert that only matches one of them is not a false alarm."""
+        groups = [(unit.dataset, unit.events, [])]
+        if unit.events is not None and unit.sizes:
+            for z in sorted(set(unit.sizes)):
+                own = [e for e, y in zip(unit.events, unit.sizes, strict=True) if y == z]
+                other = [e for e, y in zip(unit.events, unit.sizes, strict=True) if y != z]
+                groups.append((f"{unit.dataset}/{z}", own, other))
         days = max((unit.n - unit.eval_start) / unit.spd, 1e-9)
         for i, stage in enumerate(STAGES):
-            agg = self.cells[(unit.dataset, spec_name, stage)]
-            agg.units += 1
-            agg.silent += int(score.silent[i])
             thr = score.thresholds[i]
             rule = cfg.rule(effective(thr))
-            fires = [f for _, f, _ in fast_alert_spans(score.x, rule, unit.eval_start)]
-            if unit.events is not None:
-                det, _matched, fa, delays = case_counts(fires, unit.events, unit.step, rule)
-                agg.add(len(unit.events), det, len(fires), fa, days)
-                agg.delays += delays
-            else:
-                agg.add(0, 0, len(fires), len(fires), days)
-                agg.per_unit_day.append(len(fires) / days)
-                agg.within_budget += int(len(fires) / days <= cfg.budgets[i])
+            all_fires = [f for _, f, _ in fast_alert_spans(score.x, rule, unit.eval_start)]
+            for ds, events, other in groups:
+                self.labelled[ds] = events is not None
+                agg = self.cells[(ds, spec_name, stage)]
+                agg.units += 1
+                agg.silent += int(score.silent[i])
+                if events is not None:
+                    fires = [
+                        f
+                        for f in all_fires
+                        if not _covered(other, f, rule.grace) or _covered(events, f, rule.grace)
+                    ]
+                    det, _matched, fa, delays = case_counts(fires, events, unit.step, rule)
+                    agg.add(len(events), det, len(fires), fa, days)
+                    agg.delays += delays
+                else:
+                    agg.add(0, 0, len(all_fires), len(all_fires), days)
+                    agg.per_unit_day.append(len(all_fires) / days)
+                    agg.within_budget += int(len(all_fires) / days <= cfg.budgets[i])
+
+    def period_summary(self) -> dict[str, dict[str, float]]:
+        """Daily strength per dataset: series count, share without a value, quantiles."""
+        out = {}
+        for ds, v in self.periods.items():
+            a = np.array(v, dtype=float)
+            f = a[np.isfinite(a)]
+            q = np.quantile(f, [0.1, 0.25, 0.5, 0.75, 0.9]) if f.size else [math.nan] * 5
+            out[ds] = {"series": len(a), "nan_share": 1 - f.size / len(a)} | dict(
+                zip(("p10", "p25", "median", "p75", "p90"), map(float, q), strict=True)
+            )
+        return out
 
     def results(self) -> dict[str, dict[str, dict[str, Any]]]:
         out: dict[str, dict[str, dict[str, Any]]] = defaultdict(lambda: defaultdict(dict))
@@ -147,9 +178,12 @@ def evaluate_units(units, plans: list[Plan], agg: Aggregator, log=print) -> None
     suffix for the spec names (ablations use another config)."""
     for k, unit in enumerate(units, 1):
         for cfg, specs, suffix in plans:
+            gated = any(sp.gate is not None for sp in specs)
             need = {m for sp in specs for m in sp.members} | {
                 m for _, _, ms in ROUTES.values() for m in ms
             }
+            if gated:
+                need.add("seasonal")
             prepared = [
                 prepare_series(
                     {m: r for m, r in s.raws.items() if m in need},
@@ -158,9 +192,14 @@ def evaluate_units(units, plans: list[Plan], agg: Aggregator, log=print) -> None
                     unit.cal,
                     cfg,
                     any(sp.rules for sp in specs),
+                    gated,
                 )
                 for s in unit.series
             ]
+            if gated:
+                key = f"{unit.dataset}|{unit.name}" if "scenario" in unit.tags else unit.dataset
+                for ds in {unit.dataset, key}:
+                    agg.periods[ds] += [p.period for p in prepared]
             for sp in specs:
                 agg.add_unit(unit, sp.name + suffix, unit_score(prepared, sp, unit.cal, cfg), cfg)
         if k % 50 == 0:

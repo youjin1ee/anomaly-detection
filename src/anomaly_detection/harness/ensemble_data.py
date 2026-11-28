@@ -38,6 +38,7 @@ class Unit:
     cal: tuple[int, int]
     events: list[tuple[int, int]] | None = None  # None: no labels
     tags: dict[str, str] = field(default_factory=dict)
+    sizes: list[str] | None = None  # size label of every event (the label field `severity`)
 
     @property
     def n(self) -> int:
@@ -268,6 +269,10 @@ def lab_units(
                 raws[model] = np.asarray(np.load(f), dtype=float)
         c1 = run.case.eval_start
         c0 = max(0, c1 - cal_len(cal_days, spd))
+        # run.own keeps the order of the label events of this scenario
+        sev = [e.get("severity") for e in events if e["scenario"] == sig.scenario]
+        keep = [(span, z) for span, z in zip(run.own, sev, strict=True) if span[1] >= c1]
+        sizes = [z for _, z in keep] if all(z for _, z in keep) and keep else None
         info = SeriesInfo(LAB_KIND.get(sig.name, "other"), spd, None, zero_is_real=True)
         yield Unit(
             dataset,
@@ -275,8 +280,9 @@ def lab_units(
             float(step),
             [UnitSeries(run.case.values, info, raws)],
             (c0, c1),
-            [(s, e) for s, e in run.own if e >= c1],
+            [span for span, _ in keep],
             {"scenario": sig.scenario},
+            sizes,
         )
 
 

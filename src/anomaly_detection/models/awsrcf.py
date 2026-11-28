@@ -262,7 +262,10 @@ class AwsRcfModel:
             at = gate.limit(timestamp) * self._div
             hold_at = " Infinity" if math.isinf(at) else f" {at!r}"
         reply = self._bridge.call(f"U {self._sid} {int(timestamp)} {value!r}{hold_at}")
-        _, raw_s, grade_s, thr_s, exp_s, lo_s, up_s, ready_s, held_s = reply.split()
+        fields = reply.split()
+        if len(fields) != 9:
+            raise RuntimeError(f"awsrcf: unexpected bridge reply {reply[:200]!r} to {hold_at!r}")
+        _, raw_s, grade_s, thr_s, exp_s, lo_s, up_s, ready_s, held_s = fields
         raw, grade, thr = float(raw_s), float(grade_s), float(thr_s)
         expected, lower, upper = _f(exp_s), _f(lo_s), _f(up_s)
         recent = self._recent

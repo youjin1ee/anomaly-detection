@@ -49,8 +49,12 @@ def estimate_interval(timestamps: np.ndarray, probe: int = PROBE_RECORDS) -> flo
 
 def model_params(name: str, interval: float, n_records: int) -> dict[str, Any]:
     """Parameters of a registered model kind for one file. `fixed` is handled separately."""
-    if name.endswith("+hold"):
-        return {**model_params(name.removesuffix("+hold"), interval, n_records), "hold": True}
+    if "+hold" in name:  # `+hold` or `+hold@SECONDS` (the longest run of held samples)
+        base, _, rest = name.partition("+hold")
+        params = {**model_params(base, interval, n_records), "hold": True}
+        if rest.startswith("@"):
+            params["hold_max_seconds"] = float(rest[1:])
+        return params
     if name == "seasonal":
         # Slots pool +-8 neighbours at 5 minutes (about +-40 minutes). The same time span is
         # kept for other resolutions, but never less than one slot on each side.
@@ -157,7 +161,7 @@ def score_series(name: str, series: NabSeries, seed: int = 0) -> tuple[np.ndarra
     if name == "fixed":
         kind, params = "static", fixed_limits(series.values, probation_length(n))
     else:
-        base = name.removesuffix("+hold")
+        base = name.partition("+hold")[0]
         kind = "rcf" if base.startswith("rcf") else "awsrcf" if base.startswith("awsrcf") else base
         params = model_params(name, interval, n)
     model = create_model(kind, params, interval, seed=seed)

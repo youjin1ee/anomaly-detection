@@ -13,7 +13,8 @@ import numpy as np
 
 rows = list(csv.DictReader(open(sys.argv[1])))  # noqa: SIM115
 models = sys.argv[2].split(",")
-print("| 크기 | 모델 | 일차 0 평균 | 일차 1 평균 | 일차 2 평균 | 일차 0 탐지 | 일차 1 탐지 | 일차 2 탐지 |")
+days = [f"일차 {d} {k}" for k in ("평균", "탐지") for d in range(3)]
+print("| 크기 | 모델 | " + " | ".join(days) + " |")
 print("|---|---|---|---|---|---|---|---|")
 for sev in ("gross", "subtle"):
     for m in models:

@@ -116,7 +116,7 @@ def render(results: dict, periods: dict, final: str | None = None) -> str:
     ]
     for k, p in periods.items():
         out.append(
-            f"| {k} | {p['series']} | {_f(p['nan_share'], 2)} | {_f(p['p10'], 2)} | {_f(p['p25'], 2)} "
+            f"| {k.replace('|', ' ')} | {p['series']} | {_f(p['nan_share'], 2)} | {_f(p['p10'], 2)} | {_f(p['p25'], 2)} "
             f"| {_f(p['median'], 2)} | {_f(p['p75'], 2)} | {_f(p['p90'], 2)} |"
         )
     out += ["\n### 후보 선택 요약(데이터 하나 제외)\n"]

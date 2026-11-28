@@ -7,6 +7,8 @@ they can be compared and averaged. NaN means the model gave nothing for the samp
 - `mean`: the average of the models that gave a score.
 - `vote`: the m-th highest, so the score is high only when at least m models are.
 - routing: the combination and models depend on the kind of the metric (`ROUTES`).
+- periodic routing: a series with a clear daily cycle (`periodicity.daily_strength`) also takes
+  the seasonal model into the mean (`GATE_MODES`).
 """
 
 from __future__ import annotations
@@ -24,6 +26,16 @@ ROUTES: dict[str, tuple[str, int, tuple[str, ...]]] = {
     "resource": ("max", 1, ("subpca", "awsrcf-nab")),
     "other": ("max", 1, ("awsrcf-nab", "subpca", "fixed")),
 }
+
+
+# mode -> weight of the seasonal surprise in the mean of members and seasonal; None: seasonal alone
+GATE_MODES: dict[str, int | None] = {"mean4": 1, "w3": 3, "only": None}
+
+
+def with_seasonal(xs: list[np.ndarray], seasonal: np.ndarray, mode: str) -> np.ndarray:
+    """Mean of the member surprises and the seasonal one counted `GATE_MODES[mode]` times."""
+    w = GATE_MODES[mode]
+    return seasonal if w is None else combine([*xs, *[seasonal] * w], "mean")
 
 
 def combine(xs: list[np.ndarray], how: str, vote: int = 2) -> np.ndarray:

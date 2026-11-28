@@ -56,6 +56,34 @@ def effect(series: list[tuple[float, float]], t0: float, t1: float, before: floa
     return float(np.median(inside) / np.median(ahead))
 
 
+def duty_range(curve: dict[str, list[float]], lo: float, hi: float) -> list[float]:
+    """Duty interval whose decode speed ratio lies in [lo, hi], from measured (duty, ratio)
+    points. The ratio should fall as the duty rises, but measurements are noisy, so the points
+    are first made monotone (pool adjacent violators) and then interpolated linearly. Raises if
+    the measured duties do not bracket the ratio range."""
+    pts = sorted((float(d), float(np.mean(r))) for d, r in curve.items() if len(r))
+    blocks = [[r, 1] for _, r in pts]  # [mean, weight]; merge while a later block is higher
+    out: list[list[float]] = []
+    for b in blocks:
+        out.append(b)
+        while len(out) > 1 and out[-2][0] < out[-1][0]:
+            (a, wa), (c, wc) = out[-2], out[-1]
+            out[-2:] = [[(a * wa + c * wc) / (wa + wc), wa + wc]]
+    ratios = [m for m, w in out for _ in range(int(w))]
+    duties = [d for d, _ in pts]
+
+    def duty_at(ratio: float) -> float:
+        if not ratios[-1] <= ratio <= ratios[0]:
+            raise ValueError(f"ratio {ratio} is outside the measured {ratios[-1]} to {ratios[0]}")
+        for i in range(len(ratios) - 1):
+            r0, r1 = ratios[i], ratios[i + 1]
+            if r1 <= ratio <= r0 and r0 > r1:
+                return duties[i] + (r0 - ratio) / (r0 - r1) * (duties[i + 1] - duties[i])
+        return duties[-1]
+
+    return [round(duty_at(hi), 3), round(duty_at(lo), 3)]
+
+
 def steady_trace(
     trace: Path, band: tuple[float, float], day_seconds: float, minutes: float, seed: int = 1
 ) -> dict[str, np.ndarray]:
@@ -87,9 +115,25 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", type=Path)
     p.add_argument("--make-steady", type=Path, help="trace npz: write a steady trace and exit")
     p.add_argument("--band", default="0.5,0.9", help="with --make-steady: day fractions lo,hi")
+    p.add_argument(
+        "--fit",
+        nargs="+",
+        type=Path,
+        help="calib-<band>.json files: print the duty"
+        " range per band (file name suffix) for --ratio and exit",
+    )
+    p.add_argument("--ratio", default="0.72,0.83", help="with --fit: decode speed ratio lo,hi")
     p.add_argument("--day-seconds", type=float, default=3600)
     p.add_argument("--minutes", type=float, default=30)
     a = p.parse_args(argv)
+    if a.fit:
+        lo, hi = (float(x) for x in a.ratio.split(","))
+        bands = {
+            f.stem.removeprefix("calib-"): duty_range(json.loads(f.read_text())["duties"], lo, hi)
+            for f in a.fit
+        }
+        print(json.dumps({"throughput_drop:subtle": {"duty_by_band": bands}}))
+        return 0
     if a.make_steady:
         lo, hi = (float(x) for x in a.band.split(","))
         tr = steady_trace(a.make_steady, (lo, hi), a.day_seconds, a.minutes)

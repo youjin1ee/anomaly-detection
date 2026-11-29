@@ -24,7 +24,10 @@ from pathlib import Path
 
 from ..ensemble.core import STAGES, EnsembleConfig, EnsembleSpec
 from .ensemble_data import (
+    HOLD_BASES,
+    Unit,
     boom_units,
+    hold_view,
     lab_units,
     nab_units,
     qa_units,
@@ -71,6 +74,68 @@ def routing_specs() -> list[EnsembleSpec]:
     return [*base, *gated]
 
 
+# ---- m7: candidates of the final selection (docs/results/m7-final-select.md) ----------------
+
+RCF_SETS = {"nab": ("awsrcf-nab",), "cast": ("awsrcf",), "both": ("awsrcf-nab", "awsrcf")}
+SEASONALS = ("none", "all", "g0.4", "g0.5", "g0.6")  # never, always, or by daily strength
+COMBINES = {"mean": ("mean", 2), "vote2": ("vote", 2)}
+HOLD_SUFFIX = "|hold"
+
+
+def final_specs() -> list[EnsembleSpec]:
+    """Every candidate runs on the same rule layer. Name: `<rcf set>/<seasonal>/<combination>`.
+    A daily strength gate exists for the mean only (`combine.with_seasonal`)."""
+    out = []
+    for r, rcf in RCF_SETS.items():
+        for z in SEASONALS:
+            for c, (how, vote) in COMBINES.items():
+                if z.startswith("g") and how != "mean":
+                    continue
+                members = (*rcf, "subpca", "fixed", *(("seasonal",) if z == "all" else ()))
+                gate = float(z[1:]) if z.startswith("g") else None
+                out.append(EnsembleSpec(f"{r}/{z}/{c}", members, how, vote, rules=True, gate=gate))
+    return out
+
+
+FINAL_REFS = (
+    EnsembleSpec("ref:seasonal", ("seasonal",)),
+    EnsembleSpec("ref:fixed", ("fixed",)),
+    EnsembleSpec("ref:awsrcf", ("awsrcf",)),
+    EnsembleSpec("ref:mean3+rules", BASE, "mean", rules=True),
+)
+
+
+def _needs(sp: EnsembleSpec) -> set[str]:
+    return set(sp.members) | ({"seasonal"} if sp.gate is not None else set())
+
+
+def _have(u: Unit) -> set[str]:
+    return set.intersection(*(set(s.raws) for s in u.series))
+
+
+def evaluate_m7(units, cfg: EnsembleConfig, agg: Aggregator, alt: str | None = None,
+                alt_hold: bool = False, hold_base: bool = True, log=print) -> None:
+    """Candidates and references on the plain scores, the candidates again on the guarded
+    scores (names get `HOLD_SUFFIX`). A spec runs on a unit only when the unit has all its
+    models. Datasets that only part of the units can serve are also evaluated on that part under
+    the name `alt`: units with every candidate (`alt_hold`: also with guarded scores), so that
+    every candidate has the same units there. `hold_base` False: no guarded runs in the base."""
+    cands = final_specs()
+    for k, u in enumerate(units, 1):
+        off = [sp for sp in (*cands, *FINAL_REFS) if _needs(sp) <= _have(u)]
+        hv = hold_view(u)
+        on = [sp for sp in cands if hv is not None and _needs(sp) <= _have(hv)]
+        runs = [(u, off, "")] + ([(hv, on, HOLD_SUFFIX)] if on and hold_base else [])
+        if alt and sum(sp in cands for sp in off) == len(cands) and (not alt_hold or on):
+            runs.append((replace(u, dataset=alt), [*cands, *FINAL_REFS], ""))
+            if alt_hold:
+                runs.append((replace(hv, dataset=alt), on, HOLD_SUFFIX))
+        for view, specs, suffix in runs:
+            evaluate_units([view], [(cfg, specs, suffix)], agg, log=lambda *a, **k: None)
+        if k % 100 == 0:
+            log(f"{u.dataset} {k} units", flush=True)
+
+
 ABLATION = ("or3", "or3+rules")  # also run without tail extrapolation (suffix @max)
 
 
@@ -94,8 +159,10 @@ def cmd_run(a: argparse.Namespace) -> int:
         budgets=(a.budget_ai, a.budget_human),
         min_cal=a.min_cal,
     )
-    agg = Aggregator()
+    m7 = a.suite == "m7"
+    agg = Aggregator(keep_units=m7)
     models_all = ["fixed", "seasonal", "subpca", "awsrcf-nab", "awsrcf"]
+    held = [*models_all, *(m + "+hold" for m in HOLD_BASES)] if m7 else models_all
 
     def plans(models: list[str]):
         if a.suite == "m6":
@@ -104,29 +171,31 @@ def cmd_run(a: argparse.Namespace) -> int:
         ab = [s for s in sp if s.name in ABLATION]
         return [(cfg, sp, ""), (replace(cfg, extrapolate=False), ab, "@max")]
 
+    def run(units, models: list[str], **kw) -> None:
+        if m7:
+            evaluate_m7(units, cfg, agg, **kw)
+        else:
+            evaluate_units(units, plans(models), agg)
+
     if a.nab_dir:
         files = parse_pairs(a.nab_score)
-        evaluate_units(nab_units(a.nab_dir, files, a.cal_days), plans(list(files)), agg)
+        run(nab_units(a.nab_dir, files, a.cal_days), list(files))
     for ds, root in (("smd", a.smd_root), ("psm", a.psm_root)):
         if root:
-            models = [m for m in models_all if m != "awsrcf" or ds == "psm"]
-            evaluate_units(
-                smd_psm_units(ds, root, a.bench_out, models, a.cal_days), plans(models), agg
-            )
+            models = [m for m in models_all if m != "awsrcf" or ds == "psm" or m7]
+            if m7 and ds == "psm":
+                models = held
+            kw = {"alt": "smd8"} if m7 and ds == "smd" else {}  # caster scores of 8 servers
+            run(smd_psm_units(ds, root, a.bench_out, models, a.cal_days), models, **kw)
     if a.boom_root:
-        evaluate_units(
-            boom_units(a.boom_root, a.boom_cache, models_all, a.boom_max_days, a.cal_days),
-            plans(models_all),
-            agg,
-        )
+        kw = {"alt": "boomB", "alt_hold": True, "hold_base": False} if m7 else {}
+        run(boom_units(a.boom_root, a.boom_cache, held, a.boom_max_days, a.cal_days), held, **kw)
     if a.qa_dumps:
-        evaluate_units(
-            qa_units(a.qa_dumps, a.qa_cache, models_all, a.cal_days), plans(models_all), agg
-        )
+        run(qa_units(a.qa_dumps, a.qa_cache, held, a.cal_days), held)
     for item in a.lab_dir:  # the same name more than once pools the runs into one dataset
         name, _, d = item.partition("=")
         d = Path(d)
-        evaluate_units(lab_units(name, d, models_all, a.cal_lab_days), plans(models_all), agg)
+        run(lab_units(name, d, held, a.cal_lab_days), held)
     out = {
         "config": {k: str(v) for k, v in vars(cfg).items()},
         "results": agg.results(),
@@ -219,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--cal-lab-days", type=float, default=2.0)
     r.add_argument("--budget-ai", type=float, default=1.0)
     r.add_argument("--budget-human", type=float, default=0.1)
-    r.add_argument("--suite", choices=("m5", "m6"), default="m5")
+    r.add_argument("--suite", choices=("m5", "m6", "m7"), default="m5")
     r.add_argument("--min-cal", type=int, default=100)
     r.add_argument("--nab-dir", type=Path)
     r.add_argument("--nab-score", action="append", default=[], metavar="MODEL=FILE")

@@ -12,7 +12,7 @@ import json
 import multiprocessing as mp
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -51,6 +51,22 @@ class Unit:
     @property
     def spd(self) -> int:
         return self.series[0].info.spd
+
+
+HOLD_BASES = ("awsrcf-nab", "subpca", "seasonal")  # models that have a `+hold` score (hold.py)
+
+
+def hold_view(unit: Unit) -> Unit | None:
+    """The unit with the guarded scores of `HOLD_BASES` under the plain model names, so specs
+    run on it unchanged. None when a series lacks one of them (no cache for the unit)."""
+    series = []
+    for s in unit.series:
+        if not all(m + "+hold" in s.raws for m in HOLD_BASES):
+            return None
+        raws = {k: v for k, v in s.raws.items() if not k.endswith("+hold")}
+        raws.update({m: s.raws[m + "+hold"] for m in HOLD_BASES})
+        series.append(replace(s, raws=raws))
+    return replace(unit, series=series)
 
 
 MIN_CAL_SAMPLES = 300  # coarse series (hourly) get more days so the tails have something to fit

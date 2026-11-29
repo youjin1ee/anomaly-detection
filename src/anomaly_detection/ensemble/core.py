@@ -16,7 +16,8 @@ import numpy as np
 
 from ..harness.metrics import AlertRule
 from .alerts import hold
-from .combine import ROUTES, combine
+from .combine import ROUTES, combine, with_seasonal
+from .periodicity import daily_strength
 from .rules import RuleConfig, RuleResult, SeriesInfo, apply_rules
 from .tail import ScoreCalibrator, budget_threshold
 
@@ -38,6 +39,10 @@ class EnsembleSpec:
     route: bool = False  # members and combination by metric kind (combine.ROUTES)
     rules: bool = False  # rule layer (rules.py)
     raw: bool = False  # reference: the first member's raw score with a fixed 0.5 threshold
+    # periodic routing: a series whose daily strength is at least `gate` also uses the seasonal
+    # model, in the way of `combine.GATE_MODES[gate_mode]`. None: off.
+    gate: float | None = None
+    gate_mode: str = "mean4"
 
 
 @dataclass(frozen=True)
@@ -63,6 +68,7 @@ class PreparedSeries:
     values: np.ndarray
     info: SeriesInfo
     rule: RuleResult | None = None
+    period: float = math.nan  # daily strength on the data before the evaluation window
 
 
 def fit_calibrators(
@@ -83,10 +89,12 @@ def prepare_series(
     cal: tuple[int, int],
     cfg: EnsembleConfig,
     need_rules: bool = True,
+    need_period: bool = False,
 ) -> PreparedSeries:
     x = {name: c.surprise(raws[name]) for name, c in fit_calibrators(raws, cal, cfg).items()}
     rule = apply_rules(values, info, cal, cfg.rules) if need_rules else None
-    return PreparedSeries(x, raws, values, info, rule)
+    period = daily_strength(values, info.spd, cal[1]) if need_period else math.nan
+    return PreparedSeries(x, raws, values, info, rule, period)
 
 
 def series_surprise(p: PreparedSeries, spec: EnsembleSpec) -> tuple[np.ndarray, np.ndarray | None]:
@@ -99,7 +107,10 @@ def series_surprise(p: PreparedSeries, spec: EnsembleSpec) -> tuple[np.ndarray, 
     else:
         how, vote, names = spec.combine, spec.vote, spec.members
     xs = [p.x[m] for m in names if m in p.x]
-    x = combine(xs, how, vote) if xs else np.full(n, np.nan)
+    if spec.gate is not None and p.period >= spec.gate and "seasonal" in p.x:
+        x = with_seasonal(xs, p.x["seasonal"], spec.gate_mode)
+    else:
+        x = combine(xs, how, vote) if xs else np.full(n, np.nan)
     if not spec.rules or p.rule is None:
         return x, None
     if p.rule.excluded:

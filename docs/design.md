@@ -271,7 +271,21 @@ All inputs are surprise values, so they can be compared and averaged.
 | routing | by metric kind, see `combine.ROUTES` | request: fixed and awsrcf, latency: 2 of 3, error: fixed and awsrcf-nab, resource: subpca and awsrcf-nab, other: or of the three |
 
 The default members are `awsrcf-nab`, `subpca` and `fixed` (data based range: half the range of
-the warm-up outside its minimum and maximum). `seasonal` is only in the comparison.
+the warm-up outside its minimum and maximum). `seasonal` is in the default only through periodic
+routing (next section).
+
+### Periodic routing (array path only)
+
+`seasonal` is strong on series with a clear daily cycle and weak or noisy on the rest, so it is
+added per series. `ensemble/periodicity.py` measures the daily strength on the data before the
+evaluation window: correlation of the series with itself one day later, after averaging into 48
+bins per day and removing the one-day trailing level. Under two days of data, under half a day of
+finite pairs or a flat series give NaN, which counts as not periodic. A series with strength at
+least `EnsembleSpec.gate` also takes `seasonal` into the mean (`combine.GATE_MODES`: `mean4`
+equal weight, `w3` weight 3, `only` seasonal alone); the other series keep the mean of the three
+members. The rule layer stays as it is. The gate and the mode are chosen by leave-one-dataset-out
+(`harness/routing_select.py`); results in [docs/results/m6-periodic-routing.md](results/m6-periodic-routing.md).
+The sidecar model `models/ensemble.py` does not have it yet.
 
 ### Rule layer
 

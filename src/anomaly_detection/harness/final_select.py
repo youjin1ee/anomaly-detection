@@ -293,7 +293,8 @@ def render(results: dict, focus: list[str] | None = None) -> str:
     pick, o = choose(results, specs, ds)
     out += [f"\n### 전체 데이터 기준 순위\n\n- 1위 {pick}, 목적함수 {_f(o)}\n"]
     out += ranking(results, specs, ds)
-    out += ["\n### 후보별 데이터별 값\n", *matrix(results, [*specs, *REFS.values()], ds)]
+    every = list(dict.fromkeys([*specs, *REFS.values()]))
+    out += ["\n### 후보별 데이터별 값\n", *matrix(results, every, ds)]
     top = sorted(specs, key=lambda s: -objective(results, s, ds))[:5]
     names = list(dict.fromkeys([*top, *REFS.values()]))
     out += ["\n### 상위 후보 상세(풀 1)"]
@@ -301,14 +302,23 @@ def render(results: dict, focus: list[str] | None = None) -> str:
         if d in results and all(n in results[d] for n in names):
             out += detail(results, d, names)
     if "smd" in results:
-        sub = [s for s in specs if s in results["smd"]]
+        full = max(results["smd"][s]["ai"]["units"] for s in specs if s in results["smd"])
+        sub = [s for s in specs if s in results["smd"] and results["smd"][s]["ai"]["units"] == full]
+        show = list(
+            dict.fromkeys(
+                [pick, *REFS.values(), *sorted(sub, key=lambda x: -stage_f1(results, "smd", x))[:3]]
+            )
+        )
         out += [
-            "\n### SMD 28대(caster 없는 후보만, 풀 밖 참고)\n",
-            f"- 후보 {len(sub)}개. SMD 전체 F1 상위 3: "
-            + ", ".join(
-                f"{s} {_f(stage_f1(results, 'smd', s))}"
-                for s in sorted(sub, key=lambda x: -stage_f1(results, "smd", x))[:3]
-            ),
+            f"\n### SMD {full}대(caster 없는 후보만, 풀 밖 참고)\n",
+            "| 구성 | ai F1 | human F1 |",
+            "|---|---|---|",
+        ]
+        out += [
+            f"| {s} | {_f(results['smd'][s]['ai']['f1'])} "
+            f"| {_f(results['smd'][s]['human']['f1'])} |"
+            for s in show
+            if s in results["smd"]
         ]
     out += ["\n## 풀 2: hold 끔과 켬, 후보 42개\n"]
     specs2 = candidates(True)

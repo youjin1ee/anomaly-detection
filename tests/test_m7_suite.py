@@ -25,8 +25,9 @@ def _unit(models, hold=(), n=1500, seed=0, ds="lab"):
     for r in raws.values():
         r[1200:1220] = 0.99  # one event every model sees
     info = SeriesInfo("other", 100)
-    return Unit(ds, f"u{seed}", 1.0, [UnitSeries(rng.random(n), info, raws)], (100, 600),
-                [(1200, 1220)])
+    return Unit(
+        ds, f"u{seed}", 1.0, [UnitSeries(rng.random(n), info, raws)], (100, 600), [(1200, 1220)]
+    )
 
 
 def test_hold_view_renames_guarded_scores_or_gives_none():

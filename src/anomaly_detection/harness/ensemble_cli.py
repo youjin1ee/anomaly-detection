@@ -113,8 +113,15 @@ def _have(u: Unit) -> set[str]:
     return set.intersection(*(set(s.raws) for s in u.series))
 
 
-def evaluate_m7(units, cfg: EnsembleConfig, agg: Aggregator, alt: str | None = None,
-                alt_hold: bool = False, hold_base: bool = True, log=print) -> None:
+def evaluate_m7(
+    units,
+    cfg: EnsembleConfig,
+    agg: Aggregator,
+    alt: str | None = None,
+    alt_hold: bool = False,
+    hold_base: bool = True,
+    log=print,
+) -> None:
     """Candidates and references on the plain scores, the candidates again on the guarded
     scores (names get `HOLD_SUFFIX`). A spec runs on a unit only when the unit has all its
     models. Datasets that only part of the units can serve are also evaluated on that part under

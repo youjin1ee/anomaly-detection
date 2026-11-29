@@ -4,7 +4,8 @@
 # Needs the plain score caches of the earlier runs, the guarded (`+hold`) caches of
 # docs/results/m6-new-normal.md, and the guarded scores computed for the datasets that lacked them
 # (low density runs, PSM, the recorded production metrics): see the commands at the end of this file.
-# Another low density collection is added with LOW2="NAME=DIR ..." (a run directory per item).
+# Another low density collection is added with LOW2="low=DIR low=DIR ..." (a run directory per item),
+# ONLY=low runs that dataset alone (see m7_add_low2.sh).
 set -euo pipefail
 O=${1:?out dir}
 PY=${PYTHON:-.venv/bin/python}
@@ -35,6 +36,7 @@ $CLI --out $O/subtle.json --lab-dir subtle=$N/lab/subtle-run1 --lab-dir subtle=$
 $CLI --out $O/low.json $LOW
 $CLI --out $Q/reports/m7-final-qa.json --qa-dumps $Q --qa-cache $Q/reports/m7-cache
 JOBS
+[ -n "${ONLY:-}" ] && { grep -- "/$ONLY.json" "$O/jobs.txt" > "$O/jobs.sel"; mv "$O/jobs.sel" "$O/jobs.txt"; }
 xargs -P"${PAR:-6}" -I{} sh -c '{} > /dev/null 2>>'"$O"'/err.log; echo finished {} | cut -c1-120 >> '"$O"'/done.log' < "$O/jobs.txt"
 # Guarded scores that had no cache (copies of the run directories and caches, new names only):
 #   subtle_report --runs <copy of run1..3> --models <plain>,awsrcf-nab+hold,subpca+hold,seasonal+hold

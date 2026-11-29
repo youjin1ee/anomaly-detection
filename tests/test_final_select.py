@@ -5,12 +5,16 @@ from anomaly_detection.harness import final_select as fs
 
 def _res(f1_a, f1_b, fa):
     def lab(v):
-        return {s: {"f1": v, "recall": 0.0, "units": 3, "unit_rec": [[1, 1, 1, 0, 1.0]] * 3}
-                for s in ("ai", "human")}
+        return {
+            s: {"f1": v, "recall": 0.0, "units": 3, "unit_rec": [[1, 1, 1, 0, 1.0]] * 3}
+            for s in ("ai", "human")
+        }
 
     def unl(v):
-        return {s: {"alerts_per_day": v, "units": 3, "unit_rec": [[0, 0, 1, 1, 1.0]] * 3}
-                for s in ("ai", "human")}
+        return {
+            s: {"alerts_per_day": v, "units": 3, "unit_rec": [[0, 0, 1, 1, 1.0]] * 3}
+            for s in ("ai", "human")
+        }
 
     return {"l": {"x": lab(f1_a), "y": lab(f1_b)}, "u": {"x": unl(fa), "y": unl(0.0)}}
 

@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from .base import ModelOutput, check_params, logistic, register_model
+from .hold import HOLD_PARAMS, HoldGate
 
 _PERIOD_SECONDS = {"daily": 86400.0, "weekly": 604800.0}
 _MAD_TO_SIGMA = 1.4826
@@ -47,6 +48,9 @@ class SeasonalBaseline:
                    0 turns it off (default 0, the behaviour before this option existed)
     idle_level     the expected value counts as idle when it is at most this fraction of the
                    typical peak (default 0.05)
+    hold           do not store samples that score at or above the 0.99 quantile of the
+                   model's own recent scores, until the run lasts `hold_max_seconds` (default
+                   6 hours); see hold.py (default false)
     """
 
     _ALLOWED: ClassVar[set[str]] = {
@@ -58,6 +62,7 @@ class SeasonalBaseline:
         "min_scale_ratio",
         "idle_scale_ratio",
         "idle_level",
+        *HOLD_PARAMS,
     }
 
     def __init__(
@@ -71,6 +76,9 @@ class SeasonalBaseline:
         min_scale_ratio: float = 0.02,
         idle_scale_ratio: float = 0.0,
         idle_level: float = 0.05,
+        hold: bool = False,
+        hold_max_seconds: float | None = None,
+        hold_quantile: float | None = None,
     ):
         if interval <= 0:
             raise ValueError("interval must be positive")
@@ -93,6 +101,9 @@ class SeasonalBaseline:
         self._min_ratio = min_scale_ratio
         self._idle_ratio = idle_scale_ratio
         self._idle_level = idle_level
+        self._gate = HoldGate.from_params(
+            hold, interval, max_hold=hold_max_seconds, quantile=hold_quantile
+        )
         cap = max(p * look for p, look in self._periods) + slot_window + 2
         self._cap = cap
         self._values = np.full(cap, np.nan)
@@ -114,10 +125,15 @@ class SeasonalBaseline:
             if ref.size >= self._min_points:
                 result = self._score(value, ref)
                 break
-        # Learn after scoring, so a point never explains itself.
-        pos = n % self._cap
-        self._values[pos] = value
-        self._slots[pos] = n
+        held = False
+        if self._gate is not None and result is not None:
+            held = result.score >= self._gate.limit(timestamp)
+            self._gate.observe(timestamp, result.score, held)
+        # Learn after scoring, so a point never explains itself. A held sample leaves a gap.
+        if not held:
+            pos = n % self._cap
+            self._values[pos] = value
+            self._slots[pos] = n
         self.samples += 1
         return result
 

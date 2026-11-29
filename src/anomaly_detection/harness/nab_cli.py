@@ -36,7 +36,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     corpus = load_corpus(args.nab_dir)
     names = [m for m in args.models.split(",") if m]
     for m in names:
-        if m not in NAB_ALL_MODELS:
+        if m.partition("@")[0] not in NAB_ALL_MODELS:
             raise SystemExit(f"unknown model {m!r}; known: {', '.join(NAB_ALL_MODELS)}")
     args.scores_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()

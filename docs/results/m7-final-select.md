@@ -556,7 +556,7 @@ low/subtle human 단계
 ## 추가 데이터
 
 - 두 번째 저밀도 수집(36건)이 끝나면 한 줄로 포함해 다시 돌림. 실행 폴더(run1에서 3과 점수)를 복사해 hold 점수를 계산하고 저밀도 데이터에 합쳐 선정 표를 다시 냄
-- 환경은 `scripts/m7_eval.sh`와 같고 `ANOMALY_AWSRCF_HOME`은 6차의 새 브리지 jar 폴더
+- 환경은 `scripts/m7_eval.sh`와 같고(`QA_DIR`은 비공개 운영 지표 덤프 폴더) `ANOMALY_AWSRCF_HOME`은 6차의 새 브리지 jar 폴더
 
 ```
 scripts/m7_add_low2.sh

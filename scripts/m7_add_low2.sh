@@ -11,7 +11,7 @@ R=${R:-$HOME/work/anomaly-detection}
 H=${H:-$R/m7-final-select-out}
 D2=${D2:-$A/inject-lowdensity2-20261129}
 OUT=${OUT:-$H/run-low2}
-Q=$A/fabrix-qa-20261126
+Q=${QA_DIR:?dump directory of the recorded production metrics}
 LOW2=""
 for i in 1 2 3; do
   mkdir -p "$H/lab/low2-run$i"

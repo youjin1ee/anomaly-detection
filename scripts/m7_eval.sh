@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs of docs/results/m7-final-select.md. Usage: m7_eval.sh OUT   (repository root, venv with the
-# boom extra, GPU hidden, cores and memory limited by the caller)
+# boom extra, QA_DIR set, GPU hidden, cores and memory limited by the caller)
 # Needs the plain score caches of the earlier runs, the guarded (`+hold`) caches of
 # docs/results/m6-new-normal.md, and the guarded scores computed for the datasets that lacked them
 # (low density runs, PSM, the recorded production metrics): see the commands at the end of this file.
@@ -13,7 +13,7 @@ A=${A:-$HOME/work/anomaly-data}
 R=${R:-$HOME/work/anomaly-detection}
 N=${N:-$R/m6-new-normal-out}
 H=${H:-$R/m7-final-select-out}   # guarded scores computed for m7
-Q=$A/fabrix-qa-20261126
+Q=${QA_DIR:?dump directory of the recorded production metrics}
 S=$N/nab-scores/seed0
 CLI="$PY -m anomaly_detection.harness.ensemble_cli run --suite m7"
 NAB="--nab-dir $A/nab --nab-score fixed=$A/nab-scores/seed0/fixed.npz"

@@ -312,3 +312,16 @@ def test_steady_trace_holds_the_mean_rate_of_the_band(tmp_path):
     assert abs(float(tr["rate"]) - 20.0) < 0.5  # 1000 requests in 50 s
     assert abs(len(tr["t"]) / 600 - 20.0) < 2 and (tr["ctx"] == 7).all()
     assert tr["t"].max() < 600
+
+
+def test_duty_range_interpolates_a_monotone_fit_of_noisy_points():
+    import pytest
+
+    from anomaly_detection.lab import calibrate_faults as cf
+
+    curve = {"0.1": [0.95], "0.2": [0.8], "0.3": [0.82], "0.4": [0.6]}  # 0.3 breaks the order
+    lo, hi = cf.duty_range(curve, 0.7, 0.9)
+    assert lo == pytest.approx(0.136, abs=0.002)
+    assert hi == pytest.approx(0.352, abs=0.002)  # 0.2 and 0.3 pool to 0.81
+    with pytest.raises(ValueError, match="outside"):
+        cf.duty_range(curve, 0.3, 0.9)

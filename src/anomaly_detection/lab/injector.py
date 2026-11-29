@@ -59,6 +59,10 @@ class Event:
     effect: float | None = None  # signal during / signal before
     level_before: float | None = None
     in_target: bool | None = None
+    # same, but against the same time of day on the days without an event there (`slice_run`):
+    # a ratio that does not mix the fault with the daily cycle
+    effect_ref: float | None = None
+    in_target_ref: bool | None = None
 
 
 def build_schedule(
@@ -125,6 +129,57 @@ def build_banded_schedule(
                 )
                 params_ = dict((params or {}).get(scenario, {}))
                 name, _, sev = scenario.partition(":")
+                events.append(
+                    Event(name, start, start + dur, params_, band=band, severity=sev or "gross")
+                )
+    return events
+
+
+def build_sparse_schedule(
+    day_starts: list[float],
+    day_seconds: float,
+    bands: dict[str, tuple[float, float]],
+    scenarios: tuple[str, ...],
+    per_day: int,
+    duration_range: tuple[float, float],
+    min_gap: float,
+    seed: int,
+    params: dict[str, dict] | None = None,
+) -> list[Event]:
+    """A few events per day instead of one per scenario and band. Every (scenario, band) cell
+    is used once per cycle of `cells / per_day` days, so the cells stay balanced; cells are
+    dealt alternately from the shuffled peak and trough lists, so a day mixes both bands. Events
+    of one band share it in equal slots, and each ends at least `min_gap` before its slot ends,
+    so the signal can recover (and the 180 s before an event is clean) between events."""
+    cells = [(sc, band) for band in sorted(bands, key=lambda b: bands[b]) for sc in scenarios]
+    if len(cells) % per_day:
+        raise ValueError(f"{len(cells)} cells do not split into days of {per_day} events")
+    edges = sorted(bands.values())
+    if any(hi > 1 for _, hi in edges) or any(a[1] > b[0] for a, b in itertools.pairwise(edges)):
+        raise ValueError("bands must stay inside one day and not overlap")
+    rng = random.Random(seed)
+    cycle = len(cells) // per_day
+    events: list[Event] = []
+    queue: list[tuple[str, str]] = []
+    for d, day_start in enumerate(day_starts):
+        if d % cycle == 0:
+            by_band = {b: [c for c in cells if c[1] == b] for b in bands}
+            for lst in by_band.values():
+                rng.shuffle(lst)
+            queue = [c for pair in itertools.zip_longest(*by_band.values()) for c in pair if c]
+        today, queue = queue[:per_day], queue[per_day:]
+        for band, (lo, hi) in sorted(bands.items(), key=lambda b: b[1]):
+            mine = [c for c in today if c[1] == band]
+            slot = (hi - lo) * day_seconds / max(1, len(mine))
+            for i, (scenario, _) in enumerate(mine):
+                dur = rng.uniform(*duration_range)
+                if dur + min_gap > slot:
+                    raise ValueError("a band is too short for its slots, duration and min_gap")
+                start = (
+                    day_start + lo * day_seconds + i * slot + rng.uniform(0, slot - dur - min_gap)
+                )
+                name, _, sev = scenario.partition(":")
+                params_ = dict((params or {}).get(scenario, {}))
                 events.append(
                     Event(name, start, start + dur, params_, band=band, severity=sev or "gross")
                 )
@@ -349,6 +404,13 @@ def main(argv: list[str] | None = None) -> int:
         help="with --trace: cut the injection days into runs of this many days, each with its"
         " own schedule seed (seed + run number); 0 = one run",
     )
+    p.add_argument(
+        "--per-day",
+        type=int,
+        default=0,
+        help="with --trace: events per day (every scenario, size and band once per cycle of"
+        " days) instead of one per scenario and band every day; 0 = the dense schedule",
+    )
     p.add_argument("--subtle", action="store_true", help="add the subtle variant of every scenario")
     p.add_argument("--dry-run", action="store_true", help="print the schedule and exit")
     args = p.parse_args(argv)
@@ -370,19 +432,19 @@ def main(argv: list[str] | None = None) -> int:
         step = args.block_days or args.inject_days
         events = []
         for block, d0 in enumerate(range(0, args.inject_days, step)):
-            part = build_banded_schedule(
-                [
-                    args.epoch + (first + d) * args.day_seconds
-                    for d in range(d0, min(d0 + step, args.inject_days))
-                ],
-                args.day_seconds,
-                bands,
-                scenarios,
-                (args.min_duration, args.max_duration),
-                args.min_gap,
-                args.seed + block,
-                params,
-            )
+            days = [
+                args.epoch + (first + d) * args.day_seconds
+                for d in range(d0, min(d0 + step, args.inject_days))
+            ]
+            common = ((args.min_duration, args.max_duration), args.min_gap, args.seed + block)
+            if args.per_day:
+                part = build_sparse_schedule(
+                    days, args.day_seconds, bands, scenarios, args.per_day, *common, params
+                )
+            else:
+                part = build_banded_schedule(
+                    days, args.day_seconds, bands, scenarios, *common, params
+                )
             draw_params(part, specs, z["gen"], args.seed + block)
             for e in part:
                 e.block = block + 1

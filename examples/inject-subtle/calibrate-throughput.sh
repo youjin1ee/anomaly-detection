@@ -4,6 +4,7 @@
 # duties (`lab.calibrate_faults`). Starts its own engine on port 8000 and stops it on exit (by
 # PID). Needs a free GPU.
 #
+# DUTIES_PEAK and DUTIES_TROUGH override DUTIES for one band.
 #   ENGINE_BIN=/path/to/venv/bin TRACE=code-wk.npz OUT=$HOME/calib ./calibrate-throughput.sh
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -35,6 +36,7 @@ PYEOF
 echo "bands $BANDS" | tee "$OUT/bands.txt"
 for kv in $BANDS; do
   band="${kv%%=*}"; frac="${kv#*=}"
+  d="DUTIES_${band^^}"
   "$PY" -m anomaly_detection.lab.calibrate_faults --make-steady "$TRACE" --band "$frac" \
     --minutes 30 --out "$OUT/steady-$band.npz"
   EPOCH=$(date +%s)
@@ -42,7 +44,7 @@ for kv in $BANDS; do
     --epoch "$EPOCH" --trace "$OUT/steady-$band.npz" > "$OUT/loadgen-$band.log" 2>&1 &
   LG=$!; PIDS+=($LG)
   sleep 180   # reach a steady state before the first measurement
-  taskset -c "$CPUSET" "$PY" -m anomaly_detection.lab.calibrate_faults --duties "$DUTIES" \
+  taskset -c "$CPUSET" "$PY" -m anomaly_detection.lab.calibrate_faults --duties "${!d:-$DUTIES}" \
     --before 90 --during 150 --after 90 --repeats 1 --contender-python "$PY" \
     --out "$OUT/calib-$band.json" | tee "$OUT/calib-$band.log"
   kill "$LG" 2>/dev/null || true

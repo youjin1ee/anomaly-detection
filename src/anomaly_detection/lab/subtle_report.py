@@ -54,6 +54,8 @@ class Rec:
     in_target: bool | None
     day: int  # injection day inside the run, from 0
     idx: int  # event number inside the run
+    effect_ref: float | None = None  # against the same time of day on other days (slice_run)
+    in_target_ref: bool | None = None
 
 
 @dataclass
@@ -155,6 +157,7 @@ def score_run(
                         float(np.nanmax(window)) if np.isfinite(window).any() else float("nan"),
                         ev.get("effect"), ev.get("in_target"),
                         int((ev["actual_start"] - meta["eval_start"]) // meta["day_seconds"]), k,
+                        ev.get("effect_ref"), ev.get("in_target_ref"),
                     )
                 )  # fmt: skip
             ts = run.case.ts
@@ -194,7 +197,7 @@ def render_by_size(recs, models) -> str:
 def render_false_alarms(fas, models) -> str:
     out = ["", "### 오탐", "",
            "신호 3개를 합친 건수. 비율은 신호당 압축일당, 구간은 정확 포아송 95%. 다른 주입 중은 다른 시나리오 "
-           "이벤트 구간에 울린 것. 주입이 하루의 절반 넘게 이어지므로 조용한 시간이 적음.", "",
+           "이벤트 구간에 울린 것.", "",
            "| 모델 | 오탐 | 신호당 압축일당 [95% 구간] | 다른 주입 중 | 피크 시간대 | 저점 시간대 | 그 외 |",
            "|---|---|---|---|---|---|---|"]  # fmt: skip
     for m in models:
@@ -280,9 +283,11 @@ def render_paired(recs, models, baseline: str = "fixed") -> str:
 def render_effects(recs) -> str:
     out = ["", "### 주입이 신호에 준 실제 효과", "",
            "이벤트 시작 60초 뒤부터 끝까지 신호 중앙값을 시작 전 180초 중앙값으로 나눈 비율. 목표는 미묘한 장애에 "
-           "정한 범위이고 범위 안은 그 안에 든 건수.", "",
-           "| 크기 | 시나리오 | 시간대 | 이벤트 | 비율 중앙값 | 최소 | 최대 | 목표 | 범위 안 |",
-           "|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+           "정한 범위이고 범위 안은 그 안에 든 건수. 기준 비율은 분모를 같은 시각의 다른 날 중앙값"
+           "(그 시각에 이벤트가 없던 날만)으로 바꾼 값이라 하루 주기 변화가 섞이지 않음.", "",
+           "| 크기 | 시나리오 | 시간대 | 이벤트 | 비율 중앙값 | 최소 | 최대 | 목표 | 범위 안 "
+           "| 기준 비율 중앙값 | 최소 | 최대 | 범위 안(기준) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
     seen = {(r.run, r.scenario, r.idx): r for r in recs if r.effect is not None}
     for sev in SEVERITIES:
         for sc in sorted({r.scenario for r in recs}):
@@ -296,9 +301,18 @@ def render_effects(recs) -> str:
                 e = [r.effect for r in x]
                 tg = [r for r in x if r.in_target is not None]
                 tgt = "n/a" if not tg else f"{sum(r.in_target for r in tg)}/{len(tg)}"
+                xr = [r for r in x if r.effect_ref is not None]
+                er = [r.effect_ref for r in xr]
+                tr = [r for r in xr if r.in_target_ref is not None]
+                tgr = "n/a" if not tr else f"{sum(r.in_target_ref for r in tr)}/{len(tr)}"
+                ref = (
+                    f"{np.median(er):.2f} | {min(er):.2f} | {max(er):.2f}"
+                    if er
+                    else "n/a | n/a | n/a"
+                )
                 out.append(
                     f"| {sev} | {sc} | {band} | {len(x)} | {np.median(e):.2f} | {min(e):.2f} "
-                    f"| {max(e):.2f} | {_target(sev, sc)} | {tgt} |"
+                    f"| {max(e):.2f} | {_target(sev, sc)} | {tgt} | {ref} | {tgr} |"
                 )
     return "\n".join(out) + "\n"
 
@@ -315,11 +329,12 @@ def _target(sev: str, sc: str) -> str:
 
 
 def render_drift(recs, models) -> str:
+    days = max(r.day for r in recs) + 1
     out = ["", "### 실행별, 주입 일차별 탐지율", "",
            "주입이 쌓일수록 점수가 내려가는 모델이 있는지 보려는 표. 일차는 한 실행 안에서 0부터.", "",
            "| 크기 | 모델 | " + " | ".join(
-               f"{r}" for r in sorted({r.run for r in recs})) + " | 일차 0 | 일차 1 | 일차 2 |",
-           "|---|---|" + "---|" * (len({r.run for r in recs}) + 3)]  # fmt: skip
+               f"{r}" for r in sorted({r.run for r in recs})) + " | " + " | ".join(f"일차 {d}" for d in range(days)) + " |",
+           "|---|---|" + "---|" * (len({r.run for r in recs}) + days)]  # fmt: skip
     runs = sorted({r.run for r in recs})
     for sev in SEVERITIES:
         for m in models:
@@ -330,7 +345,7 @@ def render_drift(recs, models) -> str:
             for run in runs:
                 s = [r for r in sel if r.run == run]
                 cells.append(f"{sum(r.detected for r in s)}/{len(s)}")
-            for d in range(3):
+            for d in range(days):
                 s = [r for r in sel if r.day == d]
                 cells.append(f"{sum(r.detected for r in s)}/{len(s)}")
             out.append(f"| {sev} | {m} | " + " | ".join(cells) + " |")
@@ -387,11 +402,12 @@ def main(argv: list[str] | None = None) -> int:
         with a.events_csv.open("w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["run", "model", "scenario", "severity", "band", "day", "idx", "detected",
-                        "covered", "delay_lab_s", "max_score", "effect", "in_target"])  # fmt: skip
+                        "covered", "delay_lab_s", "max_score", "effect", "in_target", "effect_ref",
+                        "in_target_ref"])  # fmt: skip
             for r in recs:
                 w.writerow([r.run, r.model, r.scenario, r.severity, r.band, r.day, r.idx,
                             int(r.detected), int(r.covered), r.delay, r.max_score, r.effect,
-                            r.in_target])  # fmt: skip
+                            r.in_target, r.effect_ref, r.in_target_ref])  # fmt: skip
     return 0
 
 

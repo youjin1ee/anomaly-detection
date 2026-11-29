@@ -183,25 +183,31 @@ below the window length is required here.
 
 ### Leaving high scores out of the fit
 
-`exclude_score` leaves subsequences that scored at or above the value out of the next fit, so
-an anomaly does not become the new normal. `exclude_max_run` (default 2 x window) returns a run
-that lasts longer to the training set, because that is a level shift and should be learned.
+The earlier `exclude_score` and `exclude_max_run` options are replaced by the shared new-normal
+guard `hold` (see [New-normal guard](#new-normal-guard)). On the 58 NAB files the old options
+cost score (17.8 off, 16.3 and below on) because NAB has many level shifts. The guard is off by
+default for the same reason; its measurements are in
+[docs/results/m6-new-normal.md](results/m6-new-normal.md).
 
-Default is off. On the 58 NAB files (standard profile, official one threshold protocol,
-window 16, 0.75 of the variance):
+## New-normal guard
 
-| `exclude_score` | NAB standard |
-|---|---|
-| off | 17.8 |
-| 0.7, run limit 16 | 16.3 |
-| 0.5, run limit 16 | 13.3 |
-| 0.5, run limit 32 or 64 | 6.4 and 4.7 |
-| 0.5 without a run limit | 0.0 |
+Code: `models/hold.py` (`HoldGate`), used by `awsrcf` (mode `rcf` only), `rcf`, `subpca` and
+`seasonal` through `hold: true`. Off by default.
 
-NAB has many level shifts and the model that keeps a shift out of its training set goes on
-alerting. A unit test (`tests/test_subpca.py`) shows the effect it is meant for: the same burst
-a second time is still found with exclusion and learned as normal without it. Use it where
-anomalies are short bursts and level shifts are rare, and keep `exclude_max_run` small.
+- A sample is held (not learned) when its model score is at or above the 0.99 quantile of the
+  model's own scores of learned samples over the last 3 days. This is surprise `-log10 p >= 2`
+  of the ensemble calibration, without the tail fit.
+- A run of held samples that lasts `hold_max_seconds` (default 21600, 6 hours) is accepted as the
+  new normal: learning resumes until the score has been below the threshold for 15 minutes.
+- Lengths are in series time, so one setting fits every sampling interval.
+- Per model: `awsrcf` skips the forest update in the Java bridge (`U` takes a raw score limit
+  and replies `held`); `rcf` forgets the scored point again and does not add the value to the
+  normalisation or CoDisp history; `subpca` leaves held samples, and every subsequence that
+  contains one, out of the fit; `seasonal` does not store held samples. `trcf` and `caster`
+  have no score-only path in the library classes used here and reject `hold`.
+- The 6 hour default was set before the evaluation, from the length of a failure (minutes to a
+  few hours) against a level shift (days). It was not tuned; the evaluation shows that no
+  single value serves both the fault lab and NAB.
 
 ### NAB result
 
@@ -271,7 +277,21 @@ All inputs are surprise values, so they can be compared and averaged.
 | routing | by metric kind, see `combine.ROUTES` | request: fixed and awsrcf, latency: 2 of 3, error: fixed and awsrcf-nab, resource: subpca and awsrcf-nab, other: or of the three |
 
 The default members are `awsrcf-nab`, `subpca` and `fixed` (data based range: half the range of
-the warm-up outside its minimum and maximum). `seasonal` is only in the comparison.
+the warm-up outside its minimum and maximum). `seasonal` is in the default only through periodic
+routing (next section).
+
+### Periodic routing (array path only)
+
+`seasonal` is strong on series with a clear daily cycle and weak or noisy on the rest, so it is
+added per series. `ensemble/periodicity.py` measures the daily strength on the data before the
+evaluation window: correlation of the series with itself one day later, after averaging into 48
+bins per day and removing the one-day trailing level. Under two days of data, under half a day of
+finite pairs or a flat series give NaN, which counts as not periodic. A series with strength at
+least `EnsembleSpec.gate` also takes `seasonal` into the mean (`combine.GATE_MODES`: `mean4`
+equal weight, `w3` weight 3, `only` seasonal alone); the other series keep the mean of the three
+members. The rule layer stays as it is. The gate and the mode are chosen by leave-one-dataset-out
+(`harness/routing_select.py`); results in [docs/results/m6-periodic-routing.md](results/m6-periodic-routing.md).
+The sidecar model `models/ensemble.py` does not have it yet.
 
 ### Rule layer
 

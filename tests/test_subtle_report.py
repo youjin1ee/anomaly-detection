@@ -41,6 +41,7 @@ def test_report_tables_from_one_run_with_a_subtle_and_a_gross_label(tmp_path, ca
         "고정 임계 대비",
         "실제 효과",
         "일차별",
+        "기준 비율",
     ):
         assert head in text
     idx = json.loads((tmp_path / "scores" / "index.json").read_text())
@@ -48,3 +49,17 @@ def test_report_tables_from_one_run_with_a_subtle_and_a_gross_label(tmp_path, ca
     sc = np.load(tmp_path / "scores" / "seasonal.request_rate.npy")
     assert len(sc) == idx["signals"]["request_rate"]["n"]
     assert (tmp_path / "e.csv").read_text().splitlines()[0].startswith("run,model")
+
+
+def test_density_compare_puts_two_labs_side_by_side(tmp_path):
+    from anomaly_detection.lab import density_compare as dc
+
+    def rows(det):
+        return [
+            {"model": "fixed", "severity": "subtle", "day": str(d), "detected": str(x)}
+            for d, x in enumerate(det)
+        ]
+
+    text = dc.render(rows([1, 0, 0, 0]), rows([1, 1, 1, 0]), ("dense", "sparse"))
+    assert "| subtle | fixed | 1/4 = 0.25" in text and "3/4 = 0.75" in text
+    assert "1/1 = 1.00" in text and "0/3 = 0.00" in text  # dense: day 0, later days

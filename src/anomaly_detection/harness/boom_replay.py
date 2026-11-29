@@ -51,6 +51,9 @@ CONCURRENCY_WINDOW = 600  # seconds
 
 
 def model_spec(name: str) -> ModelSpec:
+    if name.endswith("+hold"):
+        base = model_spec(name.removesuffix("+hold"))
+        return ModelSpec(name, base.kind, {**base.params, "hold": True})
     kinds = {
         "fixed": "static",
         "rcf": "rcf",
@@ -69,6 +72,8 @@ def model_spec(name: str) -> ModelSpec:
 
 def model_params(name: str, step: int, warmup_end: int) -> dict[str, Any]:
     """Parameters that depend on the sampling interval and the warmup length only."""
+    if name.endswith("+hold"):
+        return {**model_params(name.removesuffix("+hold"), step, warmup_end), "hold": True}
     if name in ("rcf", "awsrcf"):
         shared = {
             "sample_size": int(min(1024, max(64, warmup_end - 50))),

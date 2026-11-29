@@ -9,6 +9,9 @@
 #
 #   ENGINE_BIN=/path/to/venv/bin TRACE=/path/code-wk.npz OUT=$HOME/collect ./run.sh
 #
+# SLICE_PYTHON: python for `slice_run` when the engine environment lacks a package dependency
+# (it imports the models).
+#
 # TRACE comes from `python -m anomaly_detection.lab.azure --days 3,4,5,6,...` (see README.md).
 # SIZES is a JSON file with the calibrated `duty_by_band` of throughput_drop:subtle.
 set -euo pipefail
@@ -46,8 +49,10 @@ start() {  # name, command...
   echo $! > "$OUT/pids/$name"
 }
 
-if docker volume inspect inject-subtle_vmdata > /dev/null 2>&1; then
-  echo "volume inject-subtle_vmdata exists: old samples would mix into this run." >&2
+PROJECT="${COMPOSE_PROJECT_NAME:-inject-subtle}"
+export COMPOSE_PROJECT_NAME="$PROJECT"
+if docker volume inspect "${PROJECT}_vmdata" > /dev/null 2>&1; then
+  echo "volume ${PROJECT}_vmdata exists: old samples would mix into this run." >&2
   echo "remove it (it is this lab's own) with: docker compose -f compose.yaml down -v" >&2
   exit 1
 fi
@@ -86,5 +91,5 @@ while [ "$(date +%s)" -lt "$END_TRACE" ]; do sleep 30; done
 sleep 120
 END=$(date +%s)
 "$PY" -m anomaly_detection.lab.dump --start "$EPOCH" --end "$END" --out-dir "$OUT"
-"$PY" -m anomaly_detection.lab.slice_run --dump-dir "$OUT" --out-root "$RUNS_ROOT"
+"${SLICE_PYTHON:-$PY}" -m anomaly_detection.lab.slice_run --dump-dir "$OUT" --out-root "$RUNS_ROOT"
 echo "done: $OUT"

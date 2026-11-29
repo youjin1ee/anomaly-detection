@@ -30,19 +30,29 @@ def test_shape_break_scores_high_without_leaving_the_range():
     assert max(o.score for o in outs[500:516]) > 0.5
 
 
-def test_excluding_high_scores_keeps_an_anomaly_from_becoming_normal():
+def test_hold_keeps_an_anomaly_from_becoming_normal():
     x = wave(1200)
     burst = 10 + 3 * np.sin(2 * np.pi * np.arange(30) / 8)  # wrong frequency
     x[400:430] = burst
     x[800:830] = burst  # the same break again
-    kw = {"window": 16, "min_train": 100, "retrain_every": 10, "exclude_max_run": 64}
+    kw = {"window": 16, "min_train": 100, "retrain_every": 10}
     peak = {}
-    for name, excl in (("on", 0.5), ("off", None)):
-        m = create_model("subpca", {**kw, "exclude_score": excl}, 1.0)
+    for name, hold in (("on", True), ("off", False)):
+        m = create_model("subpca", {**kw, "hold": hold}, 1.0)
         outs = feed(m, x)
         peak[name] = max(o.score for o in outs[800:846])
     assert peak["on"] > 0.6
     assert peak["off"] < 0.5  # learned the burst as normal
+
+
+def test_hold_gives_up_when_the_shift_lasts():
+    x = wave(1600)
+    x[800:] += 6.0  # a level shift that stays
+    kw = {"window": 16, "min_train": 100, "retrain_every": 10, "hold": True}
+    m = create_model("subpca", {**kw, "hold_max_seconds": 100.0}, 1.0)
+    outs = feed(m, x)
+    assert max(o.score for o in outs[800:830]) > 0.6
+    assert max(o.score for o in outs[1500:]) < 0.5  # accepted as the new normal
 
 
 def test_rejects_bad_parameters():

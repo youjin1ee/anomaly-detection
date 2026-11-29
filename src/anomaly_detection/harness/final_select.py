@@ -349,7 +349,8 @@ def main(argv: list[str] | None = None) -> int:
     for f in a.json:
         res.update(json.loads(f.read_text())["results"])
     # the recorded private metrics only appear as an aggregate under a neutral name
-    print(re.sub(r"\bqa\b", "비공개재생", render(res, a.focus)))
+    text = re.sub(r"\bqa\b", "비공개재생", render(res, a.focus))
+    print(text.replace(HOLD_SUFFIX, "+hold"))  # a pipe would split table cells
     return 0
 
 

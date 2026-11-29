@@ -1,9 +1,10 @@
-# Store and detector of the subtle fault lab: the stack of ../inject-azure (its config and
+# Store and detector of the subtle fault lab (project name from COMPOSE_PROJECT_NAME, so a
+# later lab can run beside the data of this one): the stack of ../inject-azure (its config and
 # scrape files) under a project and volume of its own, both containers pinned to CPUSET. The
 # detector image is the one ../inject-lab built; it is only run here.
 #
 #   CPUSET=12-19 docker compose -f compose.yaml up -d
-name: inject-subtle
+name: ${COMPOSE_PROJECT_NAME:-inject-subtle}
 
 services:
   victoriametrics:

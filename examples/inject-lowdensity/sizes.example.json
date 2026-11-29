@@ -1,0 +1,5 @@
+{
+  "request_drop:subtle": {"factor": [0.56, 0.64]},
+  "output_length_drop:subtle": {"target_ratio": [0.56, 0.64]},
+  "throughput_drop:subtle": {"duty_by_band": {"peak": [0.16, 0.32], "trough": [0.28, 0.46]}}
+}

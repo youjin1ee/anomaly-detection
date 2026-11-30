@@ -1,0 +1,172 @@
+# Shadow run: the detector reads an existing metrics store, a small VictoriaMetrics single
+# node in the same namespace scrapes the detector and keeps the scores for 30 days.
+# Nothing is wired to alerting. Compare the stored anomaly_tier with your existing alerts later.
+#
+# Placeholders to replace before applying:
+#   <registry>/anomaly-detection:<tag>   detector image (linux/amd64 on amd64 nodes)
+#   <metrics-namespace>, <vmselect-service>   read-only query endpoint of the existing store
+#   <storage-class>                      a class that can serve a small RWO volume
+#
+# The real query list goes only into the ConfigMap that you apply, never into git.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: anomaly-shadow
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: anomaly-detection-config
+  namespace: anomaly-shadow
+data:
+  config.yaml: |
+    datasource:
+      url: http://<vmselect-service>.<metrics-namespace>.svc:8481
+      path_prefix: /select/0/prometheus
+      timeout: 60
+    defaults:
+      interval: 60s
+      backfill: 7d              # the default ensemble needs 5 days (2 warm-up, 3 calibration)
+      max_series_per_detector: 100
+      max_series_total: 500
+    detectors:
+      # generalized examples, one per metric family
+      - name: request_rate
+        query: sum by (service)(rate(http_requests_total[5m]))
+        direction: both
+      - name: latency_p95
+        query: histogram_quantile(0.95, sum by (le,service)(rate(http_request_duration_seconds_bucket[5m])))
+        direction: above
+      - name: node_cpu_util
+        query: 1 - avg by (node)(rate(node_cpu_seconds_total{mode="idle"}[5m]))
+        direction: above
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vm-scrape
+  namespace: anomaly-shadow
+data:
+  scrape.yml: |
+    scrape_configs:
+      - job_name: anomaly-detection
+        scrape_interval: 60s
+        static_configs:
+          - targets: ["anomaly-detection:8080"]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vm-data
+  namespace: anomaly-shadow
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: <storage-class>
+  resources:
+    requests: {storage: 5Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vm-single
+  namespace: anomaly-shadow
+  labels: {app: vm-single}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}   # one RWO volume
+  selector:
+    matchLabels: {app: vm-single}
+  template:
+    metadata:
+      labels: {app: vm-single}
+    spec:
+      containers:
+        - name: vm
+          image: victoriametrics/victoria-metrics:v1.153.0
+          args:
+            - -retentionPeriod=30d
+            - -storageDataPath=/data
+            - -promscrape.config=/etc/vm/scrape.yml
+            - -httpListenAddr=:8428
+          ports: [{name: http, containerPort: 8428}]
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: scrape, mountPath: /etc/vm, readOnly: true}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: vm-data}
+        - name: scrape
+          configMap: {name: vm-scrape}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vm-single
+  namespace: anomaly-shadow
+spec:
+  selector: {app: vm-single}
+  ports: [{name: http, port: 8428, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: anomaly-detection
+  namespace: anomaly-shadow
+  labels: {app: anomaly-detection}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: anomaly-detection}
+  template:
+    metadata:
+      labels: {app: anomaly-detection}
+    spec:
+      containers:
+        - name: anomaly-detection
+          image: <registry>/anomaly-detection:<tag>
+          args: ["run", "--config", "/etc/anomaly-detection/config.yaml"]
+          ports: [{name: metrics, containerPort: 8080}]
+          volumeMounts:
+            - {name: config, mountPath: /etc/anomaly-detection, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          startupProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 10
+            failureThreshold: 120   # 7 days of backfill for every query
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 30
+          readinessProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 500m, memory: 768Mi}
+            limits: {cpu: "1", memory: 1536Mi}   # python plus the JVM of awsrcf-nab
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: anomaly-detection-config}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: anomaly-detection
+  namespace: anomaly-shadow
+spec:
+  selector: {app: anomaly-detection}
+  ports: [{name: metrics, port: 8080, targetPort: metrics}]

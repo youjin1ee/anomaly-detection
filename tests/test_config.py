@@ -31,10 +31,24 @@ def test_defaults_and_api_base(tmp_path):
     d = cfg.detectors[0]
     assert cfg.datasource.api_base == "http://prom:9090/api/v1"
     assert cfg.interval_of(d) == 60
-    assert cfg.backfill_of(d) == 86400
+    assert d.model.kind == "ensemble"  # no model section: the chosen default ensemble
+    assert d.model.params == {}
+    assert cfg.backfill_of(d) == 7 * 86400  # the ensemble needs 5 days before it scores
     assert cfg.max_series_of(d) == 100
     assert d.direction == "both"
-    assert d.model.kind == "seasonal"
+
+
+def test_single_model_configs_keep_their_defaults(tmp_path):
+    doc = {
+        **BASE,
+        "detectors": [
+            {"name": "a", "query": "q", "model": "seasonal"},
+            {"name": "b", "query": "q", "model": {"band_k": 5}},
+        ],
+    }
+    cfg = load_config(write(tmp_path, doc))
+    assert [d.model.kind for d in cfg.detectors] == ["seasonal", "seasonal"]
+    assert [cfg.backfill_of(d) for d in cfg.detectors] == [86400, 86400]
 
 
 def test_tenant_path_prefix(tmp_path):

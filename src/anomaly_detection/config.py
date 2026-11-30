@@ -154,7 +154,9 @@ class DetectorConfig(_Strict):
     query: str
     interval: float | None = None
     direction: Literal["above", "below", "both"] = "both"
-    model: ModelConfig = Field(default_factory=ModelConfig)
+    # No model section: the ensemble chosen in docs/results/m7-final-select.md. A model section
+    # with parameters but no kind keeps meaning seasonal.
+    model: ModelConfig = Field(default_factory=lambda: ModelConfig(kind="ensemble"))
     warmup_samples: int | None = Field(default=None, ge=1)
     # Absolute floor: when the expected value is below this, scores are suppressed
     # (low traffic protection). A drop from a large expected value to zero is still scored.
@@ -182,17 +184,21 @@ class ServerConfig(_Strict):
     listen: str = "0.0.0.0:8080"
 
 
+ENSEMBLE_BACKFILL = 7 * 86400.0  # warm-up 2 days + calibration 3 days + margin
+
+
 class Defaults(_Strict):
     interval: float = 60.0
-    backfill: float = 86400.0
+    # None: 1 day, or 7 days for an ensemble detector (it needs 5 days before its first score).
+    backfill: float | None = None
     max_series_per_detector: int = Field(default=100, ge=1)
     max_series_total: int = Field(default=500, ge=1)
     stale_after_intervals: int = Field(default=30, ge=1)
 
     @field_validator("interval", "backfill", mode="before")
     @classmethod
-    def _dur(cls, v: Any) -> float:
-        return parse_duration(v)
+    def _dur(cls, v: Any) -> float | None:
+        return None if v is None else parse_duration(v)
 
 
 class Config(_Strict):
@@ -214,7 +220,11 @@ class Config(_Strict):
         return d.interval or self.defaults.interval
 
     def backfill_of(self, d: DetectorConfig) -> float:
-        return d.backfill if d.backfill is not None else self.defaults.backfill
+        if d.backfill is not None:
+            return d.backfill
+        if self.defaults.backfill is not None:
+            return self.defaults.backfill
+        return ENSEMBLE_BACKFILL if d.model.kind == "ensemble" else 86400.0
 
     def max_series_of(self, d: DetectorConfig) -> int:
         return d.max_series or self.defaults.max_series_per_detector

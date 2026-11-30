@@ -40,6 +40,7 @@
   - `kubectl -n anomaly-shadow create secret docker-registry <name> --docker-server=<registry> --docker-username=<robot> --docker-password="$t"`. 토큰은 파일에서 변수 `t`로 읽고 명령 뒤 바로 `unset`
 - ConfigMap `anomaly-detection-config`의 탐지기 목록을 실제 쿼리로 교체
   - 적용 전 `anomaly-detection validate --config <파일>`로 검사
+  - 탐지기마다 `model.params.metric_kind`(request, latency, error, resource, other)를 꼭 지정. 비우면 `other`로 돌아 지연과 오류의 상승 전용 규칙, 희소 지표 제외, 요청량 0 급락 규칙이 꺼짐. 0 급락 규칙은 `request`에 `zero_is_real: true`도 필요
   - 실제 설정 파일과 적용한 매니페스트 사본은 레포 밖에 두고 적용 후 지움
 - `kubectl apply -f`로 적용. 매니페스트 안에서 ConfigMap을 바꿀 때는 `kind: ConfigMap`인 문서만 치환(Deployment의 `configMap` 참조까지 바꾸지 않게 주의)
 

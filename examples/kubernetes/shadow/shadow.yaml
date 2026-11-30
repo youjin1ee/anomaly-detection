@@ -34,12 +34,21 @@ data:
       - name: request_rate
         query: sum by (service)(rate(http_requests_total[5m]))
         direction: both
+        model:
+          kind: ensemble
+          params: {metric_kind: request, per_minute: 60, zero_is_real: true}
       - name: latency_p95
         query: histogram_quantile(0.95, sum by (le,service)(rate(http_request_duration_seconds_bucket[5m])))
         direction: above
+        model:
+          kind: ensemble
+          params: {metric_kind: latency}
       - name: node_cpu_util
         query: 1 - avg by (node)(rate(node_cpu_seconds_total{mode="idle"}[5m]))
         direction: above
+        model:
+          kind: ensemble
+          params: {metric_kind: resource}
 ---
 apiVersion: v1
 kind: ConfigMap

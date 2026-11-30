@@ -65,6 +65,7 @@ class StageAgg:
     delays: list[float] = field(default_factory=list)
     per_unit_day: list[float] = field(default_factory=list)
     within_budget: int = 0
+    recs: list[tuple[int, int, int, int, float]] = field(default_factory=list)  # per unit
 
     def add(self, other_events: int, detected: int, alerts: int, fa: int, days: float) -> None:
         self.events += other_events
@@ -81,6 +82,8 @@ class StageAgg:
             "alerts": self.alerts,
             "alerts_per_day": self.alerts / self.days if self.days else math.nan,
         }
+        if self.recs:
+            out["unit_rec"] = [list(r) for r in self.recs]
         if labelled:
             p = (self.alerts - self.false_alarms) / self.alerts if self.alerts else math.nan
             r = self.detected / self.events if self.events else math.nan
@@ -113,7 +116,8 @@ class StageAgg:
 class Aggregator:
     """(dataset, spec name, stage) -> StageAgg."""
 
-    def __init__(self) -> None:
+    def __init__(self, keep_units: bool = False) -> None:
+        self.keep_units = keep_units  # keep per unit counts (events, detected, alerts, false, days)
         self.cells: dict[tuple[str, str, str], StageAgg] = defaultdict(StageAgg)
         self.labelled: dict[str, bool] = {}
         self.periods: dict[str, list[float]] = defaultdict(list)  # daily strength per series
@@ -146,8 +150,12 @@ class Aggregator:
                     det, _matched, fa, delays = case_counts(fires, events, unit.step, rule)
                     agg.add(len(events), det, len(fires), fa, days)
                     agg.delays += delays
+                    if self.keep_units:
+                        agg.recs.append((len(events), det, len(fires), fa, days))
                 else:
                     agg.add(0, 0, len(all_fires), len(all_fires), days)
+                    if self.keep_units:
+                        agg.recs.append((0, 0, len(all_fires), len(all_fires), days))
                     agg.per_unit_day.append(len(all_fires) / days)
                     agg.within_budget += int(len(all_fires) / days <= cfg.budgets[i])
 

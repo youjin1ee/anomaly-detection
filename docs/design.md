@@ -280,7 +280,7 @@ The default members are `awsrcf-nab`, `subpca` and `fixed` (data based range: ha
 the warm-up outside its minimum and maximum). `seasonal` is in the default only through periodic
 routing (next section).
 
-### Periodic routing (array path only)
+### Periodic routing
 
 `seasonal` is strong on series with a clear daily cycle and weak or noisy on the rest, so it is
 added per series. `ensemble/periodicity.py` measures the daily strength on the data before the
@@ -291,7 +291,17 @@ least `EnsembleSpec.gate` also takes `seasonal` into the mean (`combine.GATE_MOD
 equal weight, `w3` weight 3, `only` seasonal alone); the other series keep the mean of the three
 members. The rule layer stays as it is. The gate and the mode are chosen by leave-one-dataset-out
 (`harness/routing_select.py`); results in [docs/results/m6-periodic-routing.md](results/m6-periodic-routing.md).
-The sidecar model `models/ensemble.py` does not have it yet.
+
+The sidecar model `models/ensemble.py` has it as `seasonal_gate` (default 0.5, `null` switches it
+off; ignored when `seasonal` is listed in `members`, which then always counts). It runs a
+`seasonal` member next to the others from the first sample, because the strength is not known
+before calibration ends. At the last calibration sample it calls the same `daily_strength` on the
+values seen so far (warm-up plus calibration), as `prepare_series` does on the array path, and
+keeps the answer: above the gate the member stays and joins the mean (`with_seasonal`, `mean4`),
+below it (or NaN) the member is dropped from the series. The decision is not revisited, so a
+series that becomes periodic later stays without `seasonal` until the next restart. A test
+compares the streamed scores and tiers with the array path on a periodic and a non-periodic
+synthetic series.
 
 ### Rule layer
 
@@ -321,7 +331,7 @@ decade of surprise. This is needed because budget 0.1 per day on a 3 day window 
 which the alert count of the window cannot express. A threshold above the cap means the unit is
 silent for that stage.
 
-The sidecar model `ensemble` streams the same steps (warm-up, calibration, scoring) and returns
+The sidecar model `ensemble` (the default model, see the next section) streams the same steps (warm-up, calibration, scoring) and returns
 `score` (0.5 at the first threshold, 0.9 at the second, 1.0 for a forced alert) and `tier` (0, 1
 or 2), exported as `anomaly_tier`. A test keeps it equal to the array path. The alert rule
 stays outside: `anomaly_score >= 0.5` for 3 minutes is the first stage, `>= 0.9` the second. The
@@ -336,11 +346,54 @@ detectors:
     model:
       kind: ensemble
       params:
-        members: [awsrcf-nab, subpca, fixed]
-        combine: mean
-        metric_kind: request
+        metric_kind: request   # the rule layer: direction, sparse series, zero drop
         zero_is_real: true
 ```
+
+### Default configuration (decided 2026-11-30)
+
+A detector without a `model` section runs `kind: ensemble` with no parameters:
+
+| setting | default |
+|---|---|
+| members | `awsrcf-nab`, `subpca`, `fixed`; `seasonal` when the daily strength is at least 0.5 |
+| combination | `mean` (was `max` before this decision) |
+| rule layer | on, `metric_kind: other` |
+| hold | off (no `hold` anywhere in the members) |
+| stages | budgets 1 and 0.1 alerts per series per day, `anomaly_tier` |
+| warm-up, calibration | 2 and 3 days. `defaults.backfill` is 7 days for such a detector (1 day for others) |
+
+Why this and not another: the selection in [m7-final-select](results/m7-final-select.md) ranked 21
+candidates with a pooled objective over 8 data sets and a leave-one-dataset-out check. The top
+four (`seasonal` always, or from a strength of 0.4, 0.5 or 0.6) could not be told apart, with
+every paired interval containing 0. The one with 0.5 is the configuration of the sixth
+milestone, had the highest leave-one-out mean F1, and keeps `seasonal` out of series where it was
+noisy. `hold` was lower on 6 of 7 `awsrcf-nab` candidates, so it stays off.
+
+Single model configurations (`model: seasonal`, `rcf`, ...) are unchanged. A config that gave
+`kind: ensemble` with explicit `members` before now also gets the gated `seasonal` and `mean`
+unless it sets `combine: max` and `seasonal_gate: null`.
+
+#### JVM and the image
+
+`awsrcf-nab` needs Java. The `Dockerfile` has an extra stage on `eclipse-temurin:21-jdk-jammy`
+(jammy so the glibc stays older than the final image's): it downloads the five jars of
+[AWS RCF](#aws-rcf-java-integration) from Maven Central against pinned SHA-256 hashes, builds the
+bridge jar from `sidecar/awsrcf` with `scripts/build-awsrcf-bridge.sh`, and links a runtime with
+`jlink --add-modules java.base`. The final stage copies `/opt/awsrcf/jre` (39 MB) and
+`/opt/awsrcf/jars` (2.7 MB) and sets `ANOMALY_AWSRCF_HOME`, `ANOMALY_AWSRCF_JAVA` and
+`ANOMALY_AWSRCF_JAVA_OPTS="-Xmx512m -XX:+UseSerialGC"`. The image grows from 233.6 MB to 276.6 MB
+(+43.0 MB, arm64 build). The build needs network access to Maven Central; amd64 was not built.
+
+Without a JVM or jars (a pip install, a custom image) the member is left out, not fatal:
+
+- one `WARNING` per process names the reason (`ANOMALY_AWSRCF_HOME` not set, no `java`, the
+  bridge did not start); later series of the process do not retry the start
+- `anomaly_component_active{component="awsrcf-nab"}` is 0 for every series, from the first sample
+- thresholds are taken on the remaining members, so the scores are still calibrated, but the mix
+  is not the one that was evaluated. Alert on `anomaly_component_active == 0` if that matters
+- if the Java process dies while running, the same happens for the series that notice it
+  (member off, warning, metric 0); a restart is needed to bring it back
 
 ### Limits
 
@@ -349,5 +402,12 @@ detectors:
 - A series with few values in the window (sparse data) stays silent.
 - Per unit budgets are not guaranteed out of sample: data drift after the window and anomalies in
   the window move the real rate (numbers in the results document).
+- The ensemble exports no band (`anomaly_upper_band` and `anomaly_lower_band` are absent); the
+  rule layer's minimum band is an internal suppression, not an output.
+- Cost of the default (arm64, one core each for Python and the JVM; see the results document):
+  1.4 to 2.7 s per series to replay the 5 days of warm-up and calibration (1 to 100 series), 0.2 to
+  0.45 ms per sample afterwards (0.3 to 0.65 s per series and day at 1 minute spacing), Python
+  60 to 260 MB and the JVM 300 MB for 100 series with `-Xmx256m` (790 MB with the default heap
+  options, which is why the image sets them). Not measured above 100 series.
 - The streaming rule layer indexes the last day by sample count, the array path by grid
   position, so they differ for series with missing samples.

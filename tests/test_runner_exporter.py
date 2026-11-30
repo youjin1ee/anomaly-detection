@@ -84,6 +84,28 @@ def test_backfill_then_evaluate_exports_series(fake_prom, monkeypatch):
     assert s["anomaly_detector_backfill_complete"][0].value == 1.0
 
 
+def test_ensemble_component_state_is_exported(fake_prom, monkeypatch):
+    from anomaly_detection.models import awsrcf
+    from anomaly_detection.models import ensemble as ens
+
+    monkeypatch.delenv("ANOMALY_AWSRCF_HOME", raising=False)
+    monkeypatch.setattr(ens, "_DOWN", {})
+    monkeypatch.setattr(awsrcf, "_bridge", None)  # a bridge another test started would work
+    end, vals = history()
+    fake_prom.handler = lambda p, q: (200, matrix(({"model": "a"}, vals)))
+    _cfg, runner = build(
+        fake_prom, model={"kind": "ensemble", "warmup": 1440, "cal": 1440}, backfill="3d"
+    )
+    runner.backfill(runner.states[0], end + 1)
+    server, base = scrape(runner)
+    try:
+        text = urllib.request.urlopen(base + "/metrics").read().decode()
+    finally:
+        server.shutdown()
+    on = {s.labels["component"]: s.value for s in samples(text)["anomaly_component_active"]}
+    assert on["awsrcf-nab"] == 0.0 and on["fixed"] == 1.0 and set(on) >= {"subpca", "seasonal"}
+
+
 def test_failed_and_empty_queries_are_not_zeros(fake_prom):
     end, vals = history()
     fake_prom.handler = lambda p, q: (

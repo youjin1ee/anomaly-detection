@@ -29,7 +29,7 @@ data:
         query: sum(rate(http_requests_total[5m]))
         direction: below
         min_expected: 1
-        model: seasonal
+        # no model section: the default ensemble, which needs 5 days of history (defaults.backfill)
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -70,8 +70,8 @@ spec:
             httpGet: {path: /readyz, port: metrics}
             periodSeconds: 15
           resources:
-            requests: {cpu: 100m, memory: 256Mi}
-            limits: {memory: 1Gi}
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1536Mi}  # python plus the JVM of awsrcf-nab (heap capped at 512m)
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001

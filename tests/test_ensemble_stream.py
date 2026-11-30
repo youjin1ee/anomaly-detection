@@ -41,6 +41,7 @@ def test_streaming_model_equals_the_array_path():
     v[400:410] += 12.0
     params = {
         "members": ["subpca", "seasonal", "fixed"],
+        "combine": "max",
         "warmup": warm,
         "cal": cal_n,
         "metric_kind": "latency",
@@ -77,3 +78,79 @@ def test_streaming_model_equals_the_array_path():
         tier_of(x, *sc.thresholds) for x in sc.x[warm + cal_n :]
     ]
     assert max(got[400 - warm - cal_n :][:15]) > 0  # the injected rise is visible
+
+
+def _gated_case(periodic: bool):
+    spd, warm, cal_n = 48, 96, 144
+    rng = np.random.default_rng(11 if periodic else 12)
+    t = np.arange(spd * 9)
+    base = 5 * np.sin(2 * np.pi * t / spd) if periodic else 0.0
+    v = 20 + base + rng.normal(0, 0.4, len(t))
+    v[330:340] -= 9.0
+    return spd, warm, cal_n, v
+
+
+def _array_path(v, spd, warm, cal_n, gate):
+    interval = 86400.0 / spd
+    names = ("subpca", "fixed")
+    raws = {}
+    for name in ("subpca", "seasonal"):
+        m = create_model(name, {}, interval)
+        raws[name] = np.array(
+            [
+                math.nan if (o := m.update(float(i) * interval, float(x))) is None else o.score
+                for i, x in enumerate(v)
+            ]
+        )
+    lo, hi = fixed_limits(v[:warm])
+    fixed = np.where((v < lo) | (v > hi), 1.0, 0.0)
+    fixed[:warm] = np.nan
+    raws["fixed"] = fixed
+    cfg = EnsembleConfig()
+    cal = (warm, warm + cal_n)
+    prep = [prepare_series(raws, v, SeriesInfo("other", spd), cal, cfg, True, True)]
+    spec = EnsembleSpec("e", names, "mean", rules=True, gate=gate)
+    return prep[0].period, unit_score(prep, spec, cal, cfg), cal
+
+
+def test_streaming_seasonal_gate_equals_the_array_path():
+    seen = {}
+    for periodic in (True, False):
+        spd, warm, cal_n, v = _gated_case(periodic)
+        interval = 86400.0 / spd
+        params = {"members": ["subpca", "fixed"], "warmup": warm, "cal": cal_n}
+        model = create_model("ensemble", params, interval)  # seasonal_gate defaults to 0.5
+        outs = [model.update(float(i) * interval, float(x)) for i, x in enumerate(v)]
+        period, sc, cal = _array_path(v, spd, warm, cal_n, 0.5)
+        seen[periodic] = period >= 0.5
+        got = [o.score for o in outs[cal[1] :]]
+        assert np.allclose(got, [score01(x, *sc.thresholds) for x in sc.x[cal[1] :]], atol=1e-9)
+        assert [o.tier for o in outs[cal[1] :]] == [
+            tier_of(x, *sc.thresholds) for x in sc.x[cal[1] :]
+        ]
+        assert model.components()["seasonal"] == int(period >= 0.5)
+        assert ("seasonal" in model.members) == (period >= 0.5)  # dropped when not periodic
+    assert seen == {True: True, False: False}  # the two series cover both branches
+
+
+def test_default_ensemble_without_jvm_keeps_running_and_says_so(monkeypatch, caplog):
+    from anomaly_detection.models import awsrcf
+    from anomaly_detection.models import ensemble as ens
+
+    monkeypatch.delenv("ANOMALY_AWSRCF_HOME", raising=False)
+    monkeypatch.setattr(ens, "_DOWN", {})
+    monkeypatch.setattr(awsrcf, "_bridge", None)  # a bridge another test started would work
+    spd, warm, cal_n, v = _gated_case(True)
+    interval = 86400.0 / spd
+    with caplog.at_level("WARNING"):
+        model = create_model("ensemble", {"warmup": warm, "cal": cal_n}, interval)
+    assert "awsrcf-nab is off" in caplog.text
+    outs = [model.update(float(i) * interval, float(x)) for i, x in enumerate(v)]
+    assert outs[-1] is not None
+    comps = model.components()
+    assert comps["awsrcf-nab"] == 0 and comps["fixed"] == 1
+    assert comps["seasonal"] == 1
+    # a second series in the same process does not warn again
+    caplog.clear()
+    create_model("ensemble", {"warmup": warm, "cal": cal_n}, interval)
+    assert "awsrcf-nab is off" not in caplog.text

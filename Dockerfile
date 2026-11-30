@@ -10,10 +10,37 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
+# awsrcf-nab, a member of the default ensemble, runs in a Java child process (sidecar/awsrcf).
+# jammy keeps the glibc of the jlink runtime below the one of the final image. The jars come
+# from Maven Central and are checked against pinned hashes. Only java.base is linked.
+FROM eclipse-temurin:21-jdk-jammy AS awsrcf
+WORKDIR /awsrcf
+COPY <<'LIST' /awsrcf/jars.txt
+software/amazon/randomcutforest/randomcutforest-core/4.4.0/randomcutforest-core-4.4.0.jar 2e851c82add6d4bcdd13e5cd85fdd091b8a28185fe104775761e8ff6606fd51b
+software/amazon/randomcutforest/randomcutforest-parkservices/4.4.0/randomcutforest-parkservices-4.4.0.jar f6d0c91177536063bd2c66825acec8431972d11895628c8f8b65d18edf6cae01
+com/fasterxml/jackson/core/jackson-annotations/2.16.0/jackson-annotations-2.16.0.jar c4b90ea0c0074da17efdc3aa23973525f25d6f34725692169748f529547334a6
+com/fasterxml/jackson/core/jackson-core/2.16.0/jackson-core-2.16.0.jar 66e2cde4cc7e565d5fce2a2998b64e991777bf9fad4d220735c525fd8d01c31a
+com/fasterxml/jackson/core/jackson-databind/2.16.0/jackson-databind-2.16.0.jar 8aaf1753823be70b798290e5826ab5bfe015d35b3a36a5d3c2ec9f57d4b0138b
+LIST
+RUN set -eu; mkdir jars; \
+    while read -r path sha; do \
+      curl -fsSL -o "jars/${path##*/}" "https://repo1.maven.org/maven2/$path"; \
+      echo "$sha  jars/${path##*/}" | sha256sum -c -; \
+    done < jars.txt
+COPY scripts/build-awsrcf-bridge.sh /src/scripts/build-awsrcf-bridge.sh
+COPY sidecar/awsrcf /src/sidecar/awsrcf
+RUN sh /src/scripts/build-awsrcf-bridge.sh /awsrcf/jars \
+ && jlink --add-modules java.base --strip-debug --no-man-pages --no-header-files \
+      --compress=zip-6 --output /opt/jre
+
 FROM python:3.12-slim
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 COPY --from=build /app/.venv /app/.venv
-ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
+COPY --from=awsrcf /awsrcf/jars /opt/awsrcf/jars
+COPY --from=awsrcf /opt/jre /opt/awsrcf/jre
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 \
+    ANOMALY_AWSRCF_HOME=/opt/awsrcf/jars ANOMALY_AWSRCF_JAVA=/opt/awsrcf/jre/bin/java \
+    ANOMALY_AWSRCF_JAVA_OPTS="-Xmx512m -XX:+UseSerialGC"
 USER 10001
 EXPOSE 8080
 ENTRYPOINT ["anomaly-detection"]

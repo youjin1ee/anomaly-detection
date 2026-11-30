@@ -62,6 +62,11 @@ class SeriesPipeline:
         self.last_timestamp = float("-inf")
         self.last_result: Result | None = None
 
+    def components(self) -> dict[str, int]:
+        """Which parts of a composite model take part in the score (empty for single models)."""
+        f = getattr(self._model, "components", None)
+        return f() if f else {}
+
     @property
     def ready(self) -> bool:
         return self.last_result is not None

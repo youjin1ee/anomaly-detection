@@ -21,13 +21,27 @@
 
 ## 배포
 
-- 이미지: 노드 아키텍처에 맞춰 빌드해 노드가 받을 수 있는 레지스트리에 올림
-  - `docker buildx build --platform linux/amd64 -t <registry>/anomaly-detection:<tag> --push .`
+실제 배포 순서. 주소, 계정, 비밀은 환경별 값으로 바꿔 씀
+
+- 이미지 레지스트리
+  - 비공개 프로젝트(`anomaly-shadow`)를 새로 만들고 그 프로젝트에만 push와 pull 권한이 있는 로봇 계정을 만듦(만료 30일)
+  - 관리자 권한은 이 두 가지에만 한 번 사용. 이후 push와 클러스터 pull은 로봇 계정만 사용
+  - 레지스트리 인증서가 사설 CA면 CA 인증서(공개 값)로 검증하고 검증을 끄지 않음
+- 이미지 올리기
+  - 노드 아키텍처에 맞춰 빌드(`docker buildx build --platform linux/amd64 -t <registry>/anomaly-detection:<tag> .`)
+  - 빌드한 머신이 레지스트리 이름을 못 풀거나 sudo가 없으면 skopeo 컨테이너로 올림. `--add-host <registry-host>:<ip>`, CA 디렉터리와 이미지 tar를 읽기 전용으로 마운트
+  - 로봇 토큰은 stdin으로만 넘김(`skopeo login --password-stdin`). 명령줄과 파일에 남기지 않음
+  - `skopeo copy docker-archive:<tar> docker://<registry>/anomaly-detection:<tag>` 뒤 `skopeo inspect`로 아키텍처 확인
 - `shadow.yaml`의 자리표시자(`<registry>`, `<tag>`, `<vmselect-service>`, `<metrics-namespace>`, `<storage-class>`)를 채움
+  - 비공개 프로젝트면 사이드카 파드 스펙에 `imagePullSecrets`를 추가
+  - 스토리지 클래스는 PV 회수 정책을 보고 고름. Retain이면 철수 때 PV를 따로 지워야 함
+- 네임스페이스와 pull secret
+  - `kubectl create namespace anomaly-shadow`
+  - `kubectl -n anomaly-shadow create secret docker-registry <name> --docker-server=<registry> --docker-username=<robot> --docker-password="$t"`. 토큰은 파일에서 변수 `t`로 읽고 명령 뒤 바로 `unset`
 - ConfigMap `anomaly-detection-config`의 탐지기 목록을 실제 쿼리로 교체
   - 적용 전 `anomaly-detection validate --config <파일>`로 검사
-  - 실제 설정 파일은 레포 밖에 보관
-- `kubectl apply -f`로 적용
+  - 실제 설정 파일과 적용한 매니페스트 사본은 레포 밖에 두고 적용 후 지움
+- `kubectl apply -f`로 적용. 매니페스트 안에서 ConfigMap을 바꿀 때는 `kind: ConfigMap`인 문서만 치환(Deployment의 `configMap` 참조까지 바꾸지 않게 주의)
 
 ## 확인 항목
 
@@ -42,9 +56,22 @@
 
 ## 철수
 
-- `kubectl delete namespace anomaly-shadow`
+- `kubectl delete namespace anomaly-shadow`(Deployment, Service, ConfigMap, pull secret, PVC 포함)
+- 레지스트리에서 로봇 계정과 `anomaly-shadow` 프로젝트(이미지 포함) 삭제. 로봇 토큰 파일도 지움
 - 스토리지 클래스의 회수 정책이 Retain이면 PV가 남음. PV를 따로 확인해 삭제
 - 다른 네임스페이스에 만든 것이 없으므로 그 밖의 정리는 없음
+
+## 첫 배포 실측 (2026-11-30, 테스트 클러스터)
+
+- 탐지기 34개, 계열 85개. 파드 시작에서 Ready까지 약 6분(7일 백필 포함). 첫 점수는 Ready 직후 저장됨
+- 구성 요소: `awsrcf-nab`, `subpca`, `fixed`는 전 계열에서 1. `seasonal`은 85개 계열에서 모두 0(일 주기 약함)
+- amd64 노드에서 `awsrcf-nab`의 JVM 자식 프로세스가 정상 동작. 쿼리 실패 0
+- 부하(Ready 후 30분)
+  - 사이드카 CPU 약 0.005코어(백필 중에는 한도까지 사용), 메모리 작업 집합 약 610MiB(한도 1536Mi)
+  - VictoriaMetrics single CPU 약 0.002코어, 메모리 약 120MiB
+  - 조회 대상 저장소에는 즉시 쿼리 분당 34회. 백필 때만 범위 쿼리 34회
+- Ready 후 30분 동안 `anomaly_tier`가 1 이상인 계열이 여럿 나옴. 경고는 보내지 않으며 기존 경고 기록과 비교는 기록이 쌓인 뒤 함
+- 스토리지 클래스는 회수 정책이 Retain인 로컬 경로 클래스를 씀. 철수 후 PV가 남으므로 따로 삭제
 
 ## 한계
 

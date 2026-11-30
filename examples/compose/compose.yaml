@@ -11,7 +11,7 @@ name: anomaly-detection-demo
 
 # One image for the detector and the demo tools. Only `generator` builds it.
 x-app: &app
-  image: anomaly-detection:local
+  image: ${AD_IMAGE:-anomaly-detection:local}
   pull_policy: never
 
 services:

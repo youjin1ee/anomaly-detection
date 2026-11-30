@@ -2,7 +2,8 @@
 # Multi-arch: docker buildx build --platform linux/amd64,linux/arm64 -t anomaly-detection .
 FROM python:3.12-slim AS build
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never PIP_NO_CACHE_DIR=1
-RUN pip install uv==0.13.9
+# Static musl uv: the glibc wheel from pip segfaults under qemu-user (amd64 cross build on arm64).
+COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 WORKDIR /app
 # Dependencies first, so source changes do not reinstall them.
 COPY pyproject.toml uv.lock README.md ./

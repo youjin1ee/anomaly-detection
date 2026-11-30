@@ -34,16 +34,37 @@ Status: first milestone, usable but young. See [Limitations](#limitations).
    a band. Direction, tolerance and a low-traffic floor are applied on top, the same way for
    every model.
 
+Default model: when a detector has no `model` section, the sidecar uses the `ensemble` below with
+its default configuration (decided 2026-11-30 from [m7-final-select](docs/results/m7-final-select.md)):
+
+- members `awsrcf-nab` (AWS Random Cut Forest, NAB scoreboard setting), `subpca`, `fixed` (range of
+  the warm-up widened by half) and `seasonal`, each turned to a calibrated surprise value and
+  averaged; `seasonal` joins the average only for a series whose daily cycle is strong (day-lag
+  correlation of 0.5 or more, measured once when calibration ends)
+- rule layer on top (direction by metric kind, minimum band, sparse series left out, a drop to
+  zero alerts at once where zero is real), hold off, two stages from budgets of 1 and 0.1 alerts
+  per series per day (`anomaly_tier`)
+- why: no single model won on every data set. This configuration (`nab/g0.5/mean` in the
+  selection) scored 0.547 on the pooled objective (second of 21, not separable from ranks 1, 3
+  and 4) and had the highest mean F1 when each labelled data set was left out in turn (0.563 AI
+  stage, 0.531 human stage). Details and doubts: [m7-final-select](docs/results/m7-final-select.md)
+- needs a JVM for `awsrcf-nab`: the container image carries one (jlink runtime, +43 MB). Without
+  it (a checkout without `ANOMALY_AWSRCF_HOME`) the sidecar logs a warning, runs the other
+  members and exports `anomaly_component_active{component="awsrcf-nab"} 0`
+- needs 5 days of history (2 warm-up, 3 calibration) before the first score; the default
+  `backfill` of an ensemble detector is 7 days. A single model config such as `model: seasonal`
+  or `model: rcf` works as before, with the old 1 day default
+
 Models:
 
 | kind | what it does | when to use |
 |---|---|---|
-| `seasonal` | median and MAD of the same time of day (and week) in the past, pooled over neighbouring slots | default; cheap, works after two days of history (defaults tuned on synthetic data), has a band. For bursty series that are idle most of the day, `idle_scale_ratio` stops bursts of a size seen before from alerting |
+| `seasonal` | median and MAD of the same time of day (and week) in the past, pooled over neighbouring slots | cheap, works after two days of history (defaults tuned on synthetic data), has a band. For bursty series that are idle most of the day, `idle_scale_ratio` stops bursts of a size seen before from alerting |
 | `rcf` | Random Cut Forest ([rrcf](https://github.com/kLabUM/rrcf)) over shingled, normalised values | shape changes that a band does not describe; heavier, no band |
 | `subpca` | Sub-PCA (the TSB-AD top univariate method), streaming: reconstruction error of the newest window against a PCA of recent windows, numpy only | shape changes in series with a regular pattern; no band; first score after about 270 samples. Defaults and NAB score in [docs/design.md](docs/design.md#sub-pca) |
 | `awsrcf` | AWS Random Cut Forest (Java, Apache-2.0) through a Java child process, optional | a forest that scores shape and, in mode `caster`, also gives an expected value and a calibrated band; needs a JVM, see [docs/design.md](docs/design.md#aws-rcf-java-integration) |
 | `tspulse` | IBM Granite TSPulse (1M parameters, zero-shot, Apache-2.0): three heads (time, fft, one step forecast), each scaled against its own history, maximum taken; band from forecast residuals | experimental. Needs the `tspulse` extra and the model files; 512 samples of context plus about 50 samples of history before the first score; CPU only |
-| `ensemble` | several members (default `awsrcf-nab`, `subpca`, data based range) turned to one calibrated scale, combined (`max`, `mean`, `vote`, routing by metric kind) with a rule layer (direction, minimum band, sparse, zero drop), two alert stages from false alarm budgets | when no single model is the best on every metric; needs about 5 days of backfill (2 warm-up, 3 calibration). See [docs/design.md](docs/design.md#ensemble-judgement-layer) and [m5-ensemble](docs/results/m5-ensemble.md) |
+| `ensemble` | the default model. Several members (default `awsrcf-nab`, `subpca`, data based range, `seasonal` on periodic series) turned to one calibrated scale, combined (`mean` by default, or `max`, `vote`, routing by metric kind) with a rule layer (direction, minimum band, sparse, zero drop), two alert stages from false alarm budgets | when no single model is the best on every metric; needs 5 days of backfill (2 warm-up, 3 calibration), a JVM for `awsrcf-nab` and no band (expected value only). See [docs/design.md](docs/design.md#ensemble-judgement-layer) and [m5-ensemble](docs/results/m5-ensemble.md) |
 | `static` | fixed lower and upper limit | hard limits, and as a comparison baseline |
 | `toto` | next-step quantile forecast of [Toto 2.0](https://github.com/DataDog/toto) (Apache-2.0, 4M to 2.5B parameters) over the last 512 values; band is the 0.1 and 0.9 quantiles | optional extra `pip install 'anomaly-detection[toto]'` and a downloaded checkpoint (`model_dir`); CPU only here. Proof of concept, see [m3-poc-toto](docs/results/m3-poc-toto.md) for accuracy and cost |
 
@@ -72,7 +93,9 @@ uv run anomaly-detection validate --config examples/config.example.yaml
 uv run anomaly-detection run --config my-config.yaml
 ```
 
-Container image (multi-arch Dockerfile, non-root, Python 3.12 slim):
+Container image (multi-arch Dockerfile, non-root, Python 3.12 slim, plus a jlink Java runtime and
+the AWS RCF jars for the default ensemble; the jars are downloaded at build time and checked
+against pinned hashes):
 
 ```sh
 docker buildx build --platform linux/amd64,linux/arm64 -t anomaly-detection .
@@ -97,7 +120,7 @@ datasource:
 
 defaults:
   interval: 60s
-  backfill: 1d
+  backfill: 1d               # unset: 1d, or 7d for a detector on the default ensemble
 
 detectors:
   - name: request_rate_drop
@@ -105,6 +128,7 @@ detectors:
     direction: below         # above | below | both
     min_expected: 1          # low-traffic floor, see below
     tolerance: {ratio: 0.05} # ignore deviations within 5 percent of expected
+    # no model section: the default ensemble. A single model is chosen like this:
     model:
       kind: seasonal
       seasonality: [daily, weekly]
@@ -143,9 +167,10 @@ original label named `detector` is exported as `exported_detector`):
 | `anomaly_expected` | expected value according to the model |
 | `anomaly_upper_band`, `anomaly_lower_band` | expected band (models that have one) |
 | `anomaly_tier` | `ensemble` model only: 0 none, 1 ai analysis stage (score 0.5 or more), 2 human stage (score 0.9 or more) |
+| `anomaly_component_active` | `ensemble` model only, label `component`: 1 when the member takes part in the score, 0 when it is off (no JVM for `awsrcf-nab`, too few calibration scores, `seasonal` on a series without a daily cycle) |
 | `anomaly_detector_ready` | 1 when the series is scored, 0 while warming up or without a fresh value |
 
-While a series is warming up, only `anomaly_detector_ready 0` is exported: no score, no zeros.
+While a series is warming up, only `anomaly_detector_ready 0` and the component state are exported: no score, no zeros. The ensemble gives an expected value but no band, so `anomaly_upper_band` and `anomaly_lower_band` are absent for it; alert on `anomaly_tier` or on `anomaly_score` (0.5 is the first stage, 0.9 the second).
 
 Detector level (label `detector`):
 
@@ -166,9 +191,11 @@ threads are alive. `/readyz` is 200 once every detector finished its startup bac
 
 ## Alerting
 
-Make the store scrape `:8080/metrics`, then alert on the score. The score is 0.5 at the band
-edge for the seasonal model, so a threshold between 0.7 and 0.9 with a `for` clause is a
-reasonable start.
+Make the store scrape `:8080/metrics`, then alert on the score. For the default ensemble the
+score is 0.5 at the threshold of the first stage (1 alert per series per day on the calibration
+window) and 0.9 at the second (0.1 per day), so `>= 0.5` is the automatic analysis stage and
+`>= 0.9` pages a person. For the seasonal model the score is 0.5 at the band edge, so a
+threshold between 0.7 and 0.9 with a `for` clause is a reasonable start.
 
 ```yaml
 groups:

@@ -206,3 +206,33 @@ def test_empty_startup_backfill_is_repaired_by_late_backfill(fake_prom):
     runner.evaluate(st, end + 3 * STEP)  # two intervals later the history is replayed
     (pipe,) = st.pipelines.values()
     assert pipe.last_result is not None and not st.cold
+
+
+def test_discarded_pipelines_are_closed(fake_prom, monkeypatch):
+    """A dropped pipeline must release its model (awsrcf forests live in the bridge JVM)."""
+    from anomaly_detection.pipeline import SeriesPipeline
+
+    closed = []
+    monkeypatch.setattr(SeriesPipeline, "close", lambda self: closed.append(self))
+    end, vals = history()
+    state = {"ready": False}
+
+    def handler(path, q):
+        if path.endswith("/query_range"):
+            return 200, matrix(({"model": "a"}, vals)) if state["ready"] else matrix()
+        return 200, vector(({"model": "a"}, float(q["time"]), "100"))
+
+    fake_prom.handler = handler
+    _cfg, runner = build(fake_prom)
+    st = runner.states[0]
+    runner.backfill(st, end + 1)
+    runner.evaluate(st, end + STEP)
+    (cold,) = st.pipelines.values()
+    state["ready"] = True
+    runner.evaluate(st, end + 3 * STEP)  # late backfill replaces the cold pipeline
+    assert closed == [cold]
+    (warm,) = st.pipelines.values()
+    runner.backfill(st, end + 5 * STEP)  # clear() on rebuild
+    assert warm in closed
+    runner._apply(st, end + 100 * STEP, [])  # nothing seen for a long time: stale removal
+    assert len(closed) == 3

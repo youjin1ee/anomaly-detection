@@ -67,6 +67,12 @@ class SeriesPipeline:
         f = getattr(self._model, "components", None)
         return f() if f else {}
 
+    def close(self) -> None:
+        """Release model resources (the awsrcf forest lives in the bridge JVM). Safe to repeat."""
+        f = getattr(self._model, "close", None)
+        if f:
+            f()
+
     @property
     def ready(self) -> bool:
         return self.last_result is not None

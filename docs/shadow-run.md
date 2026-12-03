@@ -28,8 +28,8 @@
   - 관리자 권한은 이 두 가지에만 한 번 사용. 이후 push와 클러스터 pull은 로봇 계정만 사용
   - 레지스트리 인증서가 사설 CA면 CA 인증서(공개 값)로 검증하고 검증을 끄지 않음
 - 이미지 올리기
-  - 노드 아키텍처에 맞춰 빌드(`docker buildx build --platform linux/amd64 -t <registry>/anomaly-detection:<tag> .`)
-  - 빌드한 머신이 레지스트리 이름을 못 풀거나 sudo가 없으면 skopeo 컨테이너로 올림. `--add-host <registry-host>:<ip>`, CA 디렉터리와 이미지 tar를 읽기 전용으로 마운트
+  - 노드 아키텍처에 맞춰 빌드(`docker buildx build --platform linux/amd64 -t <registry>/anomaly-detection:<tag> --output type=docker,dest=<tar> .`). 이미지는 tar 파일로 내보냄
+  - 빌드한 머신이 레지스트리 이름을 못 풀거나 sudo가 없으면 skopeo 컨테이너로 올림. `--add-host <registry-host>:<ip>`, CA 디렉터리와 위 `<tar>`를 읽기 전용으로 마운트
   - 로봇 토큰은 stdin으로만 넘김(`skopeo login --password-stdin`). 명령줄과 파일에 남기지 않음
   - `skopeo copy docker-archive:<tar> docker://<registry>/anomaly-detection:<tag>` 뒤 `skopeo inspect`로 아키텍처 확인
 - `shadow.yaml`의 자리표시자(`<registry>`, `<tag>`, `<vmselect-service>`, `<metrics-namespace>`, `<storage-class>`)를 채움
@@ -37,7 +37,10 @@
   - 스토리지 클래스는 PV 회수 정책을 보고 고름. Retain이면 철수 때 PV를 따로 지워야 함
 - 네임스페이스와 pull secret
   - `kubectl create namespace anomaly-shadow`
-  - `kubectl -n anomaly-shadow create secret docker-registry <name> --docker-server=<registry> --docker-username=<robot> --docker-password="$t"`. 토큰은 파일에서 변수 `t`로 읽고 명령 뒤 바로 `unset`
+  - 토큰은 명령줄 인자로 넘기지 않음. `umask 077`로 권한 600 임시 파일 `<cfg>`에 docker config JSON을 만듦(토큰은 파일에서 `jq --rawfile`로 읽음)
+    - `jq -n --rawfile t <토큰 파일> --arg s <registry> --arg u <robot> '{auths:{($s):{auth:("\($u):\($t|rtrimstr("\n"))"|@base64)}}}' > <cfg>`
+  - `kubectl -n anomaly-shadow create secret generic <name> --from-file=.dockerconfigjson=<cfg> --type=kubernetes.io/dockerconfigjson`
+  - 만든 뒤 바로 `rm <cfg>`
 - ConfigMap `anomaly-detection-config`의 탐지기 목록을 실제 쿼리로 교체
   - 적용 전 `anomaly-detection validate --config <파일>`로 검사
   - 탐지기마다 `model.params.metric_kind`(request, latency, error, resource, other)를 꼭 지정. 비우면 `other`로 돌아 지연과 오류의 상승 전용 규칙, 희소 지표 제외, 요청량 0 급락 규칙이 꺼짐. 0 급락 규칙은 `request`에 `zero_is_real: true`도 필요

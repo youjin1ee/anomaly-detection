@@ -171,6 +171,12 @@ class EnsembleModel:
             _DOWN[name] = reason
             log.warning("ensemble member %s is off, the rest keep scoring: %s", name, reason)
 
+    def close(self) -> None:
+        for m in self.members.values():
+            f = getattr(m, "close", None)
+            if f:
+                f()
+
     def components(self) -> dict[str, int]:
         """1 for a member that takes part in the score, else 0 (down, left out for too few
         calibration scores, or the seasonal member of a series that is not periodic). The

@@ -153,6 +153,8 @@ class Runner:
         fed = 0
         dropped = 0
         with st.lock:
+            for old in st.pipelines.values():
+                old.close()
             st.pipelines.clear()
             st.last_seen.clear()
             st.cold.clear()
@@ -211,7 +213,7 @@ class Runner:
                 pipe.update(ts, s.value)
                 st.last_seen[s.labels] = ts
             for key in [k for k, seen in st.last_seen.items() if ts - seen > st.stale_after]:
-                del st.pipelines[key]
+                st.pipelines.pop(key).close()
                 del st.last_seen[key]
                 st.cold.discard(key)
             st.series_dropped = dropped
@@ -241,6 +243,9 @@ class Runner:
                             pipe.update(t, v)
                         if key in live:
                             pipe.update(ts, live[key])  # ignored if the replay already has it
+                        old = st.pipelines.get(key)
+                        if old is not None:
+                            old.close()
                         st.pipelines[key] = pipe
                 st.cold.discard(key)
         log.info("late backfill of %s done for new series", st.cfg.name)

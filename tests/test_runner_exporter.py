@@ -206,3 +206,58 @@ def test_empty_startup_backfill_is_repaired_by_late_backfill(fake_prom):
     runner.evaluate(st, end + 3 * STEP)  # two intervals later the history is replayed
     (pipe,) = st.pipelines.values()
     assert pipe.last_result is not None and not st.cold
+
+
+def test_discarded_pipelines_are_closed(fake_prom, monkeypatch):
+    """A dropped pipeline must release its forest: Runner -> pipeline -> ensemble -> bridge DEL."""
+    from anomaly_detection.models import awsrcf
+    from anomaly_detection.models import ensemble as ens
+
+    class FakeBridge:
+        def __init__(self):
+            self.n, self.lines = 0, []
+
+        def new_id(self):
+            self.n += 1
+            return f"s{self.n}"
+
+        def call(self, line):
+            self.lines.append(line)
+            return "OK 0 0 1 nan nan nan 0 0" if line.startswith("U ") else "OK"
+
+    bridge = FakeBridge()
+    monkeypatch.setattr(awsrcf, "get_bridge", lambda: bridge)
+    monkeypatch.setattr(ens, "_DOWN", {})
+
+    def sid(pipe):
+        return pipe._model.members["awsrcf-nab"]._sid
+
+    def deleted():
+        return {x.split()[1] for x in bridge.lines if x.startswith("DEL ")}
+
+    end, vals = history()
+    state = {"ready": False}
+
+    def handler(path, q):
+        if path.endswith("/query_range"):
+            return 200, matrix(({"model": "a"}, vals)) if state["ready"] else matrix()
+        return 200, vector(({"model": "a"}, float(q["time"]), "100"))
+
+    fake_prom.handler = handler
+    _cfg, runner = build(fake_prom, model={"kind": "ensemble", "warmup": 1440, "cal": 1440})
+    st = runner.states[0]
+    runner.backfill(st, end + 1)
+    runner.evaluate(st, end + STEP)
+    (cold,) = st.pipelines.values()
+    cold_sid = sid(cold)
+    assert deleted() == set()
+    state["ready"] = True
+    runner.evaluate(st, end + 3 * STEP)  # late backfill replaces the cold pipeline
+    (warm,) = st.pipelines.values()
+    assert deleted() == {cold_sid} and sid(warm) != cold_sid
+    warm_sid = sid(warm)
+    runner.backfill(st, end + 5 * STEP)  # clear() on rebuild
+    (rebuilt,) = st.pipelines.values()
+    assert deleted() == {cold_sid, warm_sid} and sid(rebuilt) not in deleted()
+    runner._apply(st, end + 100 * STEP, [])  # nothing seen for a long time: stale removal
+    assert not st.pipelines and deleted() == {cold_sid, warm_sid, sid(rebuilt)}

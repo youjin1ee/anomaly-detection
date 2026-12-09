@@ -154,3 +154,31 @@ def test_default_ensemble_without_jvm_keeps_running_and_says_so(monkeypatch, cap
     caplog.clear()
     create_model("ensemble", {"warmup": warm, "cal": cal_n}, interval)
     assert "awsrcf-nab is off" not in caplog.text
+
+
+def test_fixed_limits_are_ratios_of_the_warmup_extremes():
+    lo, hi = fixed_limits(np.array([0.333, 2.0, 6.233]))
+    assert (lo, hi) == (0.5 * 0.333, 1.5 * 6.233)  # 0.1665, 9.3495; lower stays positive
+
+
+def test_runner_fixed_thresholds_are_the_ensemble_limits():
+    from anomaly_detection.harness.runner import fixed_thresholds
+
+    train = np.array([0.4, np.nan, 3.0, 6.2])
+    lo, hi = fixed_limits(train[np.isfinite(train)])
+    assert fixed_thresholds(train, "both") == {"lower": lo, "upper": hi}
+    assert fixed_thresholds(train, "below") == {"lower": lo}
+    assert fixed_thresholds(train, "above") == {"upper": hi}
+
+
+def test_fixed_member_fires_on_a_drop_in_a_wide_swing_series():
+    spd = 48
+    interval = 86400.0 / spd
+    t = np.arange(spd * 8)
+    v = 3.5 + 3.0 * np.sin(2 * np.pi * t / spd)  # 0.5 .. 6.5, like a request rate
+    v[300] = 0.03 * v[300 - spd]
+    params = {"members": ["fixed"], "combine": "max", "rules": False, "seasonal_gate": None}
+    model = create_model("ensemble", params, interval)
+    outs = [model.update(float(i) * interval, float(x)) for i, x in enumerate(v)]
+    assert model._lo > 0
+    assert outs[300].tier > 0 and outs[299].tier == 0

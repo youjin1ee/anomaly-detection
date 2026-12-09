@@ -276,8 +276,8 @@ All inputs are surprise values, so they can be compared and averaged.
 | `vote` (m of k) | m-th highest surprise | at least m models agree |
 | routing | by metric kind, see `combine.ROUTES` | request: fixed and awsrcf, latency: 2 of 3, error: fixed and awsrcf-nab, resource: subpca and awsrcf-nab, other: or of the three |
 
-The default members are `awsrcf-nab`, `subpca` and `fixed` (data based range: half the range of
-the warm-up outside its minimum and maximum). `seasonal` is in the default only through periodic
+The default members are `awsrcf-nab`, `subpca` and `fixed` (data based range: half the minimum and
+1.5 times the maximum of the warm-up). `seasonal` is in the default only through periodic
 routing (next section).
 
 ### Periodic routing

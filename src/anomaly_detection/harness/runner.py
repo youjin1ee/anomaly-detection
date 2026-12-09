@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from ..models import create_model
+from ..models.ensemble import fixed_limits
 from ..pipeline import SeriesPipeline
 from .metrics import AlertRule, CaseResult, Summary, evaluate_case, summarize
 from .scenarios import SCENARIOS, Case, build_case, build_normal_case
@@ -76,12 +77,12 @@ def parse_model(text: str) -> ModelSpec:
 def fixed_thresholds(train: np.ndarray, direction: str) -> dict[str, float]:
     """What a careful operator would pick by looking at the training period: half of the lowest
     and 1.5 times the highest value seen. Tighter limits would fire at the normal daily trough."""
-    finite = train[np.isfinite(train)]
+    lower, upper = fixed_limits(train[np.isfinite(train)])
     out: dict[str, float] = {}
     if direction in ("below", "both"):
-        out["lower"] = float(0.5 * finite.min())
+        out["lower"] = lower
     if direction in ("above", "both"):
-        out["upper"] = float(1.5 * finite.max())
+        out["upper"] = upper
     return out
 
 

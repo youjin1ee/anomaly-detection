@@ -12,8 +12,8 @@ Streams the same steps as `ensemble/core.py` (a test keeps them equal):
    merging of alerts stay in the alert rule, as for every model.
 
 State is rebuilt from the backfill after a restart, which must therefore cover warm-up and
-calibration (default 2 + 3 days). The member `fixed` is the data based range: half the range of
-the warm-up outside its minimum and maximum.
+calibration (default 2 + 3 days). The member `fixed` is the data based range: half the minimum
+and 1.5 times the maximum of the warm-up.
 
 Defaults are the configuration chosen in docs/results/m7-final-select.md: members awsrcf-nab,
 subpca and fixed, mean, rules on, and `seasonal` added to the mean only for a series whose daily
@@ -83,13 +83,17 @@ PRESETS: dict[str, tuple[str, dict[str, Any]]] = {
 DEFAULT_MEMBERS = ("awsrcf-nab", "subpca", "fixed")
 DEFAULT_SEASONAL_GATE = 0.5
 _DOWN: dict[str, str] = {}  # member name -> reason, so one process starts a failing JVM once
-FIXED_MARGIN = 0.5
+FIXED_LOWER_RATIO = 0.5
+FIXED_UPPER_RATIO = 1.5
 
 
 def fixed_limits(warmup_values: np.ndarray) -> tuple[float, float]:
-    """Half the range below the minimum and above the maximum of the warm-up."""
-    lo, hi = float(warmup_values.min()), float(warmup_values.max())
-    return lo - FIXED_MARGIN * (hi - lo), hi + FIXED_MARGIN * (hi - lo)
+    """Half the minimum and 1.5 times the maximum of the warm-up (the evaluation's fixed limit)."""
+    # shortcut: min <= 0 leaves the lower limit dead, metrics are >= 0; revisit for a signed metric
+    return (
+        FIXED_LOWER_RATIO * float(warmup_values.min()),
+        FIXED_UPPER_RATIO * float(warmup_values.max()),
+    )
 
 
 class _Ring:

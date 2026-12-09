@@ -89,7 +89,7 @@ FIXED_UPPER_RATIO = 1.5
 
 def fixed_limits(warmup_values: np.ndarray) -> tuple[float, float]:
     """Half the minimum and 1.5 times the maximum of the warm-up (the evaluation's fixed limit)."""
-    # shortcut: min <= 0 gives a lower limit <= 0 that never fires, metrics are non-negative; revisit if a signed metric is monitored
+    # shortcut: min <= 0 leaves the lower limit dead, metrics are >= 0; revisit for a signed metric
     return (
         FIXED_LOWER_RATIO * float(warmup_values.min()),
         FIXED_UPPER_RATIO * float(warmup_values.max()),

@@ -54,6 +54,8 @@ class DetectorState:
     lock: threading.Lock = field(default_factory=threading.Lock)
     backfill_complete: bool = False
     backfill_samples: int = 0
+    startup_end: float | None = None
+    startup_catchup_samples: int = 0
     evaluations: int = 0
     query_failures: int = 0
     query_empty: int = 0
@@ -235,6 +237,8 @@ class Runner:
                     st.fresh.add(key)
             st.series_dropped = dropped
             st.backfill_samples = fed
+            st.startup_end = end if st.cfg.pair_queries and st.pipelines else None
+            st.startup_catchup_samples = 0
             st.backfill_complete = True
             st.last_history_attempt = now
         log.info(
@@ -245,14 +249,44 @@ class Runner:
             dropped,
         )
 
+    def _paired_current(self, st: DetectorState, ts: float) -> list[InstantSample]:
+        """Bridge slow startup once, without substituting history for a live observation."""
+        end, st.startup_end = st.startup_end, None
+        start = ts
+        if end is not None:
+            # Even the smallest configured request fits ten points. An outage or
+            # a longer pause must remain a gap rather than extend model lifetime.
+            lag = ts - end
+            if (
+                st.interval < lag <= min(10 * st.interval, st.stale_after)
+                and lag - st.interval <= 86400
+                and lag % st.interval == 0
+            ):
+                start = end + st.interval
+        data, clocks = self._paired(st, start, ts)
+        live = []
+        with st.lock:
+            # A scrape between catch-up and _apply must not expose a past result.
+            if start < ts:
+                st.fresh.clear()
+            for key, points in data.items():
+                times = dict(clocks.get(key, []))
+                pipe = st.pipelines.get(key)
+                if start < ts and pipe is not None and ts - pipe.last_timestamp <= st.stale_after:
+                    for tick, value, observed in st.observations(
+                        points, times, start, ts - st.interval
+                    ):
+                        if tick > pipe.last_timestamp and observed > st.last_seen[key]:
+                            pipe.update(tick, value)
+                            st.last_seen[key] = observed
+                            st.startup_catchup_samples += 1
+                if points and points[-1][0] == ts:
+                    live.append(InstantSample(key, times.get(ts, math.nan), points[-1][1]))
+        return live
+
     def _current_samples(self, st: DetectorState, ts: float) -> list[InstantSample]:
         if st.cfg.pair_queries:
-            data, clocks = self._paired(st, ts, ts)
-            return [
-                InstantSample(key, dict(clocks.get(key, [])).get(tick, math.nan), value)
-                for key, points in data.items()
-                for tick, value in points
-            ]
+            return self._paired_current(st, ts)
         samples = self._client.query_instant(st.cfg.query, ts)
         if not samples or not st.cfg.timestamp_query:
             return samples

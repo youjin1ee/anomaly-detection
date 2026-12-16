@@ -259,6 +259,17 @@ or either input uses the reserved label `anomaly_sample_part`. The client reject
 a reported truncation or conflicting label and never retries the two halves separately.
 A failed history read follows the usual backoff policy.
 
+The first paired evaluation can also read observations that arrived while history
+was loading. For example, if the backfill ends at 10:00 and the first evaluation
+runs at 10:03, a single call requests 10:01 through 10:03 at a one-minute interval.
+Existing models learn from the two intervening observations in order. Only a valid
+10:03 sample can produce a current score. Missing values stay missing.
+
+This catch-up applies once per startup backfill, within one request of at most
+ten points including the current one, at most one day and within the model's
+staleness limit. Later evaluations query the current point, even after the first
+request fails. A longer delay leaves a gap and the usual confirmation rules apply.
+
 ## Output metrics
 
 On `/metrics`, each series has the `detector` name plus all original labels except
@@ -295,6 +306,7 @@ Detector level (label `detector`):
 | `anomaly_detector_evaluation_duration_seconds` | duration of the last evaluation |
 | `anomaly_detector_last_success_timestamp_seconds` | evaluation time of the last successful query |
 | `anomaly_detector_backfill_complete`, `anomaly_detector_backfill_samples` | startup backfill |
+| `anomaly_detector_startup_catchup_samples` | intervening samples replayed on the first paired evaluation, counted separately from the backfill |
 
 Process metrics from `prometheus_client` are included. `/healthz` is 200 while all detector
 threads are alive. `/readyz` is 200 once every detector finished its startup backfill.

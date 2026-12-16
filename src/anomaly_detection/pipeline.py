@@ -102,7 +102,7 @@ class SeriesPipeline:
             self._tol_ratio,
         )
 
-        self.last_result = Result(
-            timestamp, value, score, out.expected, out.lower, out.upper, out.tier
-        )
+        # The tier and score are two views of the same guarded observation.
+        tier = 0 if score == 0 and out.tier is not None else out.tier
+        self.last_result = Result(timestamp, value, score, out.expected, out.lower, out.upper, tier)
         return self.last_result

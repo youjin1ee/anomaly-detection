@@ -54,3 +54,20 @@ def test_repeated_or_old_timestamps_are_ignored():
     assert p.update(10, 1) is not None
     assert p.update(10, 1) is None
     assert p.update(5, 1) is None
+
+
+def test_ensemble_tier_follows_every_score_guard():
+    class Critical:
+        def update(self, ts, value):
+            return ModelOutput(0.98, 100.0, tier=2)
+
+    for options, blocked in (
+        ({"direction": "below"}, 105.0),
+        ({"tolerance_amount": 5}, 96.0),
+        ({"tolerance_ratio": 0.1}, 91.0),
+        ({"min_expected": 200}, 0.0),
+    ):
+        result = SeriesPipeline(Critical(), **options).update(1.0, blocked)
+        assert result.score == 0.0 and result.tier == 0
+    assert SeriesPipeline(Critical()).update(1.0, 150.0).tier == 2
+    assert SeriesPipeline(Fixed()).update(1.0, 100.0).tier is None

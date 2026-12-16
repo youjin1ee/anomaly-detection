@@ -95,3 +95,12 @@ def test_two_stage_score_mapping():
     assert score01(FORCED, 2.0, 3.0) == 1.0
     assert [tier_of(x, 2.0, 3.0) for x in (1.0, 2.0, 3.5)] == [0, 1, 2]
     assert tier_of(FORCED, math.inf, math.inf) == 2  # a forced alert passes a silent stage
+
+
+def test_ties_and_borderline_scores_match_alert_tiers():
+    for ai, human in [(1.0, 1.0), (1.0, 1.0 + 1e-11), (1.0, 2.0), (1.0, math.inf)]:
+        for x in (math.nextafter(ai, 0.0), ai, math.nextafter(human, 0.0), human):
+            if not math.isfinite(x) or x > 8:
+                continue
+            score = score01(x, ai, human)
+            assert int(score >= 0.5) + int(score >= 0.9) == tier_of(x, ai, human)

@@ -169,13 +169,14 @@ def score01(x: float, thr_ai: float, thr_human: float) -> float:
         return 0.0
     if x >= FORCED:
         return 1.0
-    ai = max(thr_ai, 1e-9)
-    if x < ai:
-        return 0.5 * x / ai
-    human = max(thr_human, ai + 1e-9)
-    if x < human:
-        return 0.5 + 0.4 * (x - ai) / (human - ai)
-    return 0.9 + 0.1 * (1.0 - math.exp(-(x - human)))
+    # Matching budgets can yield the same threshold. In that case the first
+    # crossing reaches both stages. Keep rounding below a boundary below it.
+    if x < thr_ai:
+        return min(0.5 * x / thr_ai, math.nextafter(0.5, 0.0))
+    if x < thr_human:
+        rank = (x - thr_ai) / (thr_human - thr_ai)
+        return min(0.5 + 0.4 * rank, math.nextafter(0.9, 0.0))
+    return 0.9 + 0.1 * (1.0 - math.exp(-(x - thr_human)))
 
 
 def tier_of(x: float, thr_ai: float, thr_human: float) -> int:

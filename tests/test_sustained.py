@@ -153,3 +153,46 @@ def test_scenarios_are_seeded_and_only_new_in_event_firings_count():
     assert result["outside"] == 1
     assert result["delays"]["short"] == [1]
     assert result["delays"]["weak"] == [None]
+
+
+def pulsed_baseline():
+    """Six-sample bursts can dominate the median but never fill a 12-sample run."""
+    detector = SustainedShift()
+    for i in range(1000):
+        value = 130 if i % 90 < 6 else 100
+        detector.update(value, False, True)
+    detector.fit(min_cal=100)
+    assert detector.limit == 30
+    return detector
+
+
+@pytest.mark.parametrize("delta", [8, -8])
+def test_persistent_displacement_below_the_usual_pulse_limit(delta):
+    detector = pulsed_baseline()
+    assert all(detector.update(100, False, False) is None for _ in range(70))
+    assert all(detector.update(100 + delta, False, False) is None for _ in range(11))
+    assert detector.update(100 + delta, False, False) == 100
+    assert detector.update(100, False, False) is None
+
+
+def test_a_gap_or_a_return_cancels_persistent_support():
+    detector = pulsed_baseline()
+    for _ in range(70):
+        detector.update(100, False, False)
+    for i in range(20):
+        assert detector.update(108 if i != 9 else 100, False, False) is None
+    assert all(detector.update(108, i == 0, False) is None for i in range(24))
+
+
+def test_persistent_check_requires_more_separation_than_during_calibration():
+    detector = SustainedShift()
+    for i in range(1100):
+        # Learn both short bursts and small, persistent shifts.
+        value = 140 if i % 160 < 6 else 109 if 65 <= i % 160 < 83 else 100
+        detector.update(value, False, True)
+    detector.fit(min_cal=100)
+    for _ in range(75):
+        detector.update(100, False, False)
+    assert all(detector.update(109, False, False) is None for _ in range(15))
+    assert all(detector.update(110, False, False) is None for _ in range(11))
+    assert detector.update(110, False, False) == 100

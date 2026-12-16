@@ -10,6 +10,7 @@ import numpy as np
 
 REFERENCE = 60
 RECENT = 9
+RUN = 12
 
 
 class SustainedShift:
@@ -19,22 +20,34 @@ class SustainedShift:
     cannot dominate either median. Gaps break both windows, including during
     calibration. A warning also requires the current point to agree with the
     displacement, so recovery does not keep a high score on old evidence.
+
+    Frequent short pulses may raise the median threshold above a long but
+    modest change. Track the smallest signed displacement of a same-side run
+    separately and compare its magnitude to the peak seen during calibration.
+    Each residual uses its own causal reference, including on seasonal data.
     """
 
     def __init__(self):
         self._window: deque[float] = deque(maxlen=REFERENCE + RECENT)
         self._cal: list[float] | None = []
         self.limit = math.inf
+        self._runs: deque[float] = deque(maxlen=RUN)
+        self._peak = 0.0
+        self._support = 0
+        self._run_limit = math.inf
 
     def fit(self, min_cal: int) -> None:
         if self._cal is not None and len(self._cal) >= min_cal:
             self.limit = float(np.quantile(self._cal, 0.9995))
+        if self._support >= min_cal:
+            self._run_limit = self._peak
         self._cal = None
 
     def update(self, value: float, gap: bool, calibrating: bool, offset: float = 0) -> float | None:
         """For periodic series, measure residuals around a past-only slot estimate."""
         if gap or not math.isfinite(offset):
             self._window.clear()
+            self._runs.clear()
         if not math.isfinite(offset):
             return None
         self._window.append(value - offset)
@@ -43,10 +56,21 @@ class SustainedShift:
         values = list(self._window)
         reference = median(values[:REFERENCE])
         shift = median(values[REFERENCE:]) - reference
+        current = value - offset - reference
+        self._runs.append(current)
+        floor = 0.0
+        if len(self._runs) == RUN:
+            # Mixed signs and returns to the reference both break a run.
+            floor = max(0.0, min(self._runs), -max(self._runs))
         if self._cal is not None:
+            if calibrating and len(self._runs) == RUN:
+                self._peak = max(self._peak, floor)
+                self._support += 1
             if calibrating:
                 self._cal.append(abs(shift))
             return None
-        if abs(shift) <= self.limit or (value - offset - reference) * shift <= 0:
+        if floor > self._run_limit:
+            return reference + offset
+        if abs(shift) <= self.limit or current * shift <= 0:
             return None
         return reference + offset

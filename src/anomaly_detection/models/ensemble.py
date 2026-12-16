@@ -13,6 +13,7 @@ By default, streams the same steps as `ensemble/core.py` (a test keeps them equa
 Optional `sustained_shift` adds a warning on a persistent change in the rolling median.
 Optional `sustained_min_delta` uses native units for this warning only, in place of
 the default 5% band. It applies to the window and the latest sample.
+Optional `flat_rise_delta` admits fast upward candidates after strictly constant training.
 The shift uses residuals when the daily gate selects the seasonal member. See
 `docs/results/sustained-shift.md` for the calibration and synthetic benchmark. Consecutive
 confirmation runs in the pipeline after the detector's own guards.
@@ -133,25 +134,33 @@ class _Ring:
         return float(self.buf[(self.count - k) % len(self.buf)])
 
 
+def _positive_delta(params: dict[str, Any], key: str) -> float:
+    if key not in params:
+        return 0.0
+    value = params[key]
+    try:
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError
+        result = float(value)
+        if not math.isfinite(result) or result <= 0:
+            raise ValueError
+        return result
+    except (OverflowError, ValueError) as exc:
+        raise ValueError(f"{key} must be finite and positive") from exc
+
+
 class EnsembleModel:
     def __init__(self, params: dict[str, Any], interval: float, seed: int):
         sustained = params.get("sustained_shift", False)
         if not isinstance(sustained, bool):
             raise ValueError("sustained_shift must be a boolean")
-        delta = 0.0
-        if "sustained_min_delta" in params:
-            if not sustained:
-                raise ValueError("sustained_min_delta requires sustained_shift")
-            value = params["sustained_min_delta"]
-            try:
-                if isinstance(value, bool) or not isinstance(value, int | float):
-                    raise ValueError
-                delta = float(value)
-                if not math.isfinite(delta) or delta <= 0:
-                    raise ValueError
-            except (OverflowError, ValueError) as exc:
-                raise ValueError("sustained_min_delta must be finite and positive") from exc
-        self._shift = SustainedShift(delta) if sustained else None
+        delta = _positive_delta(params, "sustained_min_delta")
+        if delta and not sustained:
+            raise ValueError("sustained_min_delta requires sustained_shift")
+        flat = _positive_delta(params, "flat_rise_delta")
+        if flat and (not delta or flat <= delta):
+            raise ValueError("flat_rise_delta must exceed an explicit sustained_min_delta")
+        self._shift = SustainedShift(delta, flat) if sustained else None
         self._interval = interval
         self._last_slot: int | None = None
         self.cfg = EnsembleConfig(
@@ -382,6 +391,7 @@ def _factory(params: dict[str, Any], interval: float, seed: int) -> EnsembleMode
             "zero_is_real",
             "sustained_shift",
             "sustained_min_delta",
+            "flat_rise_delta",
         },
     )
     return EnsembleModel(params, interval, seed)

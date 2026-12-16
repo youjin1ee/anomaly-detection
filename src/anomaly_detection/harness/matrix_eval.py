@@ -98,6 +98,9 @@ def main() -> None:
     parser.add_argument(
         "--sustained-min-delta", type=float, help="absolute shift band in metric units"
     )
+    parser.add_argument(
+        "--flat-rise-delta", type=float, help="upward step threshold after constant training"
+    )
     parser.add_argument("--details", action="store_true", help="include individual scores")
     parser.add_argument("--include-labels", action="store_true")
     args = parser.parse_args()
@@ -114,6 +117,16 @@ def main() -> None:
         if not math.isfinite(args.sustained_min_delta) or args.sustained_min_delta <= 0:
             parser.error("--sustained-min-delta must be finite and positive")
         model["sustained_min_delta"] = args.sustained_min_delta
+    if args.flat_rise_delta is not None:
+        if args.confirm_samples < 2:
+            parser.error("--flat-rise-delta requires --confirm-samples of 2 or more")
+        if (
+            args.sustained_min_delta is None
+            or not math.isfinite(args.flat_rise_delta)
+            or args.flat_rise_delta <= args.sustained_min_delta
+        ):
+            parser.error("--flat-rise-delta must be finite and exceed --sustained-min-delta")
+        model["flat_rise_delta"] = args.flat_rise_delta
     detector = DetectorConfig(
         name=args.name,
         query="offline",

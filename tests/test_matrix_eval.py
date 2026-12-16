@@ -77,3 +77,29 @@ def test_cli_replays_the_same_absolute_shift_guard(tmp_path, monkeypatch, capsys
         main()
         (series,) = json.loads(capsys.readouterr().out)["series"]
         assert [p["tier"] for p in series["scores"]] == [0] * 5 + [last] * 5
+
+
+def test_replay_flat_rise_requires_explicit_guard_and_confirmation(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "flat.json"
+    values = [(i * 1800, str(10000 if i < 240 or i >= 242 else 10200)) for i in range(243)]
+    path.write_text(json.dumps(matrix(({}, values))))
+    base = ["matrix_eval", str(path), "--step", "1800", "--details", "--sustained-shift"]
+    absolute = ["--sustained-min-delta", "25"]
+    confirmed = ["--confirm-samples", "2"]
+    step = ["--flat-rise-delta", "100"]
+    for flags in [
+        [*absolute, *step],
+        [*confirmed, *step],
+        [*confirmed, *absolute, "--flat-rise-delta", "25"],
+        [*confirmed, *absolute, "--flat-rise-delta", "inf"],
+        [*confirmed, *absolute, "--flat-rise-delta", "nan"],
+    ]:
+        monkeypatch.setattr(sys, "argv", [*base, *flags])
+        with pytest.raises(SystemExit, match="2"):
+            main()
+        assert "--flat-rise-delta" in capsys.readouterr().err
+    for flags, expected in [([], 0), (step, 1)]:
+        monkeypatch.setattr(sys, "argv", [*base, *confirmed, *absolute, *flags])
+        main()
+        (series,) = json.loads(capsys.readouterr().out)["series"]
+        assert [r["tier"] for r in series["scores"]] == [0, expected, 0]

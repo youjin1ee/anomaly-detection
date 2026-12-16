@@ -206,6 +206,38 @@ this additional warning. Evaluate on an unmodified control interval as well, sin
 reducing the band can increase alerts. To replay the same guard, pass
 `--sustained-shift --sustained-min-delta 256` to `matrix_eval`.
 
+#### Large rises after an exactly constant baseline
+
+An opt-in warning can catch a rise before the median moves. Set `flat_rise_delta`
+in the same units as the metric, above an explicit `sustained_min_delta`. Require
+at least two consecutive observations with `confirm_samples`. For example, use
+the following options for a capacity gauge measured in MiB.
+
+```yaml
+direction: above
+confirm_samples: 2
+model:
+  kind: ensemble
+  metric_kind: resource
+  sustained_shift: true
+  sustained_min_delta: 10
+  flat_rise_delta: 100
+```
+
+The warm-up and calibration values must all be identical, with no gaps. The
+seasonal path does not use this rule. After calibration, the rise must follow
+60 consecutive observations at the learned level. A gap clears the rolling
+windows. Each candidate must exceed the configured difference, including the
+latest observation. The extra score is a warning (0.5). Higher ensemble scores
+and the pipeline's direction, tolerance and confirmation checks still apply.
+
+A gauge holding at 10,000 MiB and then reading 10,105 and 10,108 can warn on
+the second reading. A lone increase from that level cannot confirm itself.
+Normal allocations can also cause a warning. Compare a clean recording before
+enabling this option and omit `flat_rise_delta` to return to the slower test.
+For an offline comparison, add `--confirm-samples 2 --sustained-shift
+--sustained-min-delta 10 --flat-rise-delta 100` to `matrix_eval`.
+
 ### Read metrics over MCP
 
 The default source is the Prometheus HTTP API. For a stateless JSON-RPC endpoint that

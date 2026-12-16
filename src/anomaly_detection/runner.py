@@ -7,6 +7,7 @@ import math
 import threading
 import time
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from .config import Config, DetectorConfig
@@ -15,6 +16,22 @@ from .pipeline import SeriesPipeline
 from .prom import InstantSample, LabelKey, PromClient, QueryError
 
 log = logging.getLogger(__name__)
+
+
+def build_pipeline(d: DetectorConfig, key: LabelKey, interval: float) -> SeriesPipeline:
+    """Use the same guards and deterministic seed in live and offline runs."""
+    seed = zlib.crc32(f"{d.name}|{key}".encode())
+    model = create_model(d.model.kind, dict(d.model.params), interval, seed)
+    return SeriesPipeline(
+        model,
+        direction=d.direction,
+        warmup_samples=d.warmup_samples or 0,
+        min_expected=d.min_expected,
+        tolerance_amount=d.tolerance.amount,
+        tolerance_ratio=d.tolerance.ratio,
+        confirm_samples=d.confirm_samples,
+        interval=interval,
+    )
 
 
 @dataclass
@@ -50,6 +67,20 @@ class DetectorState:
         return (
             0 <= tick - observed <= min(self.cfg.max_sample_age or self.interval, self.stale_after)
         )
+
+    def observations(
+        self,
+        points: list[tuple[float, float]],
+        times: dict[float, float] | None,
+        start: float,
+        end: float,
+    ) -> Iterator[tuple[float, float, float]]:
+        last = -math.inf
+        for tick, value in points:
+            observed = tick if times is None else times.get(tick, math.nan)
+            if start <= tick <= end and observed > last and self.current(tick, observed):
+                yield tick, value, observed
+                last = observed
 
 
 class Runner:
@@ -138,19 +169,7 @@ class Runner:
                 return None
             if self.total_series() >= self._cfg.defaults.max_series_total:
                 return None
-        d = st.cfg
-        seed = zlib.crc32(f"{d.name}|{key}".encode())
-        model = create_model(d.model.kind, dict(d.model.params), st.interval, seed)
-        return SeriesPipeline(
-            model,
-            direction=d.direction,
-            warmup_samples=d.warmup_samples or 0,
-            min_expected=d.min_expected,
-            tolerance_amount=d.tolerance.amount,
-            tolerance_ratio=d.tolerance.ratio,
-            confirm_samples=d.confirm_samples,
-            interval=st.interval,
-        )
+        return build_pipeline(st.cfg, key, st.interval)
 
     def _history(
         self, st: DetectorState, start: float, end: float
@@ -165,14 +184,11 @@ class Runner:
         for key, points in data.items():
             times = dict(clocks.get(key, [])) if clocks is not None else None
             valid = []
-            last = -math.inf
-            for tick, value in points:
-                observed = tick if times is None else times.get(tick, math.nan)
-                if start <= tick <= end and observed > last and st.current(tick, observed):
-                    if valid and tick - valid[-1][0] > st.stale_after:
-                        valid.clear()  # live evaluation would have retired the model
-                    valid.append((tick, value))
-                    last = observed
+            for tick, value, observed in st.observations(points, times, start, end):
+                if valid and tick - valid[-1][0] > st.stale_after:
+                    valid.clear()  # live evaluation would have retired the model
+                valid.append((tick, value))
+                last = observed
             if valid:
                 history[key] = (valid, last)
         return history
@@ -228,14 +244,14 @@ class Runner:
             samples = self._client.query_instant(st.cfg.query, ts)
             if samples and st.cfg.timestamp_query:
                 times = {
-                    s.labels: s.value
+                    (s.labels, s.timestamp): s.value
                     for s in self._client.query_instant(st.cfg.timestamp_query, ts)
                     if st.current(ts, s.timestamp)
                 }
                 samples = [
                     InstantSample(
                         s.labels,
-                        times.get(s.labels, math.nan) if st.current(ts, s.timestamp) else math.nan,
+                        times.get((s.labels, s.timestamp), math.nan),
                         s.value,
                     )
                     for s in samples

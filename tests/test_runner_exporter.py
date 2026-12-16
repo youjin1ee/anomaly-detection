@@ -431,3 +431,44 @@ def test_confirmation_exposes_raw_but_holds_signal_across_scrapes(fake_prom):
                 assert metrics["anomaly_instant_score"][0].value == 1
                 assert metrics["anomaly_score"][0].value == confirmed
                 assert "anomaly_instant_tier" not in metrics
+
+
+def test_source_clock_requires_matching_evaluation_time(fake_prom):
+    end, _ = history()
+    fake_prom.handler = lambda p, q: (200, matrix())
+    _, runner = build(
+        fake_prom, model={"kind": "static", "upper": 1}, timestamp_query="timestamp(q)"
+    )
+    st = runner.states[0]
+    runner.backfill(st, end)
+    tick = end + STEP
+
+    def handler(path, q):
+        if q["query"] == "timestamp(q)":
+            return 200, vector(({}, tick, str(tick - 2)))
+        return 200, vector(({}, tick - STEP, "25"))
+
+    fake_prom.handler = handler
+    runner.evaluate(st, tick)
+    assert not st.pipelines and st.samples_rejected == 1
+
+
+def test_reserved_source_labels_remain_distinct_on_every_metric():
+    from anomaly_detection.exporter import _labels
+
+    source = {
+        "detector": "a",
+        "exported_detector": "b",
+        "component": "c",
+        "exported_component": "d",
+        "node": "e",
+    }
+    names, values = _labels("q", tuple(sorted(source.items())))
+    assert dict(zip(names, values, strict=True)) == {
+        "detector": "q",
+        "exported_detector": "a",
+        "exported_exported_detector": "b",
+        "exported_component": "c",
+        "exported_exported_component": "d",
+        "node": "e",
+    }

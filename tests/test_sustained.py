@@ -96,9 +96,7 @@ def test_slot_residuals_remove_a_rising_phase_and_recover_the_level():
 
 
 def test_periodic_ensemble_selects_the_residual_window():
-    model = create_model(
-        "ensemble", {"members": ["fixed"], "sustained_shift": True}, interval=1800
-    )
+    model = create_model("ensemble", {"members": ["fixed"], "sustained_shift": True}, interval=1800)
     residual = model._seasonal_shift
     for i in range(240):
         model.update(i * 1800, 100 + 20 * math.sin(2 * math.pi * i / 48))

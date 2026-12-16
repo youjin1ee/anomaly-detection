@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -15,14 +16,15 @@ from prometheus_client.exposition import CONTENT_TYPE_LATEST, generate_latest
 from .runner import DetectorState, Runner
 
 log = logging.getLogger(__name__)
+_RESERVED = re.compile(r"(?:exported_)*(?:detector|component)")
 
 
 def _labels(detector: str, key: tuple[tuple[str, str], ...]) -> tuple[list[str], list[str]]:
     names, values = ["detector"], [detector]
     for k, v in key:
-        # Keep the original label when it collides with ours, like Prometheus does for
-        # exported_* labels on scrape.
-        names.append("exported_detector" if k == "detector" else k)
+        # Escape entire chains so source "detector" and "exported_detector"
+        # remain distinguishable even when they occur on different series.
+        names.append(f"exported_{k}" if _RESERVED.fullmatch(k) else k)
         values.append(v)
     return names, values
 

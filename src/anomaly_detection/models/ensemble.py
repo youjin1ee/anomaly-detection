@@ -1,6 +1,6 @@
 """Ensemble model: several member models, one calibrated score, two alert stages.
 
-Streams the same steps as `ensemble/core.py` (a test keeps them equal):
+By default, streams the same steps as `ensemble/core.py` (a test keeps them equal):
 
 1. warm-up (`warmup` samples): members learn, nothing is scored (the model returns None).
 2. calibration (`cal` samples): members score, the scores are kept, still None.
@@ -8,8 +8,12 @@ Streams the same steps as `ensemble/core.py` (a test keeps them equal):
    (`ensemble/tail.py`), combined, and the thresholds of the two stages are taken from the
    budgets on that window.
 4. after that every sample gets `score` (0.5 at the ai stage threshold, 0.9 at the human stage
-   threshold, 1.0 for a forced alert) and `tier` (0 none, 1 ai, 2 human). The `for:` clause and
-   merging of alerts stay in the alert rule, as for every model.
+   threshold, 1.0 for a forced alert) and `tier` (0 none, 1 ai, 2 human).
+
+Optional `sustained_shift` adds a warning on a persistent change in the rolling median.
+It uses residuals when the daily gate selects the seasonal member. See
+`docs/results/sustained-shift.md` for the calibration and synthetic benchmark. Consecutive
+confirmation runs in the pipeline after the detector's own guards.
 
 State is rebuilt from the backfill after a restart, which must therefore cover warm-up and
 calibration (default 2 + 3 days). The member `fixed` is the data based range: half the minimum
@@ -58,6 +62,7 @@ from ..ensemble.rules import (
     suppressed,
     zero_drop_now,
 )
+from ..ensemble.sustained import SustainedShift
 from .awsrcf import AwsRcfUnavailable
 from .base import ModelOutput, check_params, create_model, register_model
 
@@ -107,6 +112,18 @@ class _Ring:
         self.buf[self.count % len(self.buf)] = v
         self.count += 1
 
+    def skip(self, missing: int) -> None:
+        """Advance over missing slots in bounded time, even across a long outage."""
+        if missing >= len(self.buf):
+            self.buf.fill(np.nan)
+        else:
+            start = self.count % len(self.buf)
+            end = start + missing
+            self.buf[start:end] = np.nan
+            if end > len(self.buf):
+                self.buf[: end - len(self.buf)] = np.nan
+        self.count += missing
+
     def back(self, k: int) -> float:
         if k > self.count or k > len(self.buf):
             return math.nan
@@ -115,6 +132,12 @@ class _Ring:
 
 class EnsembleModel:
     def __init__(self, params: dict[str, Any], interval: float, seed: int):
+        sustained = params.get("sustained_shift", False)
+        if not isinstance(sustained, bool):
+            raise ValueError("sustained_shift must be a boolean")
+        self._shift = SustainedShift() if sustained else None
+        self._interval = interval
+        self._last_slot: int | None = None
         self.cfg = EnsembleConfig(
             budgets=(params.get("budget_ai", 1.0), params.get("budget_human", 0.1))
         )
@@ -125,6 +148,8 @@ class EnsembleModel:
         names = [e if isinstance(e, str) else e.get("name", e["kind"]) for e in entries]
         gate = params.get("seasonal_gate", DEFAULT_SEASONAL_GATE)
         self.gate = None if gate is None or "seasonal" in names else float(gate)
+        # Calibrate both paths until the daily cycle gate selects one.
+        self._seasonal_shift = SustainedShift() if sustained and self.gate is not None else None
         self.spec = EnsembleSpec(
             "ensemble",
             tuple(names),
@@ -193,6 +218,8 @@ class EnsembleModel:
             on["seasonal"] = int(self._seasonal_on)
         elif self.gate is not None and "seasonal" in self._down:
             on["seasonal"] = 0
+        if self._shift is not None:
+            on["sustained_shift"] = int(math.isfinite(self._shift.limit) and not self._excluded)
         return on
 
     def _expected(self) -> float:
@@ -218,11 +245,22 @@ class EnsembleModel:
         self._final = True
         self._scale = series_scale(values, cal)
         self._excluded = is_excluded(values, self.info, cal, self.cfg.rules)
+        if self._seasonal_on:
+            self._shift = self._seasonal_shift
+        self._seasonal_shift = None
+        if self._shift is not None:
+            self._shift.fit(self.cfg.min_cal)
         self._raws, self._values = {}, []  # calibration is done, nothing is kept
 
     def update(self, timestamp: float, value: float) -> ModelOutput | None:
         i = self._n
         self._n += 1
+        slot = round(timestamp / self._interval)
+        missing = 0 if self._last_slot is None else max(0, slot - self._last_slot - 1)
+        self._last_slot = slot
+        if missing:
+            self._ring.skip(missing)
+        seasonal_expected = math.nan
         raw = {}
         for name, m in list(self.members.items()):
             try:
@@ -231,6 +269,16 @@ class EnsembleModel:
                 self._member_down(name, str(exc))
                 out = None
             raw[name] = math.nan if out is None else out.score
+            if name == "seasonal" and out is not None:
+                seasonal_expected = out.expected
+        shifted = None
+        if self._shift is not None:
+            offset = seasonal_expected if self._seasonal_on else 0.0
+            shifted = self._shift.update(value, bool(missing), i >= self.warmup, offset)
+            if self._seasonal_shift is not None:
+                self._seasonal_shift.update(
+                    value, bool(missing), i >= self.warmup, seasonal_expected
+                )
         for name in self._down:
             raw.setdefault(name, math.nan)
         if i == self.warmup - 1:
@@ -240,16 +288,23 @@ class EnsembleModel:
             if i < self.warmup or math.isnan(self._lo)
             else float(value < self._lo or value > self._hi)
         )
-        expected, yesterday = self._expected(), self._ring.back(self.spd)
-        self._ring.push(value)
         if i < self.warmup + self.cal:
+            self._ring.push(value)
             self._values.append(value)
             for m, v in raw.items():
                 self._raws[m].append(v)
             if i == self.warmup + self.cal - 1:
                 self._finalize()
             return None
-        return self._score(raw, value, expected, yesterday)
+        expected, yesterday = self._expected(), self._ring.back(self.spd)
+        self._ring.push(value)
+        result = self._score(raw, value, expected, yesterday)
+        # A sustained change can only add a warning. Retain every higher score.
+        if shifted is not None and result.tier == 0 and not self._excluded:
+            direction = DIRECTION.get(self.info.kind, "both")
+            if not suppressed(value, shifted, direction, self._scale, self.cfg.rules):
+                return ModelOutput(0.5, shifted, tier=1)
+        return result
 
     def _score(
         self, raw: dict[str, float], value: float, expected: float, yesterday: float
@@ -305,6 +360,7 @@ def _factory(params: dict[str, Any], interval: float, seed: int) -> EnsembleMode
             "seasonal_gate",
             "per_minute",
             "zero_is_real",
+            "sustained_shift",
         },
     )
     return EnsembleModel(params, interval, seed)

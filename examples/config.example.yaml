@@ -56,3 +56,13 @@ detectors:
     model:
       kind: static
       upper: 100
+
+  # Optional shadow comparison for a one-minute queue. Keep confirm_samples
+  # at 1 if another layer already requires consecutive observations.
+  # - name: queue_depth
+  #   query: max by (node) (queue_items)
+  #   timestamp_query: min by (node) (timestamp(queue_items))
+  #   interval: 60s
+  #   direction: above
+  #   confirm_samples: 2
+  #   model: {kind: ensemble, metric_kind: resource, sustained_shift: true}

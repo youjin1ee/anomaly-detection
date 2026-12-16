@@ -132,6 +132,11 @@ class DetectorCollector:
                 "1 once the startup backfill finished",
                 labels=["detector"],
             ),
+            "startup_catchup": GaugeMetricFamily(
+                "anomaly_detector_startup_catchup_samples",
+                "Observed samples replayed between startup backfill and the first evaluation",
+                labels=["detector"],
+            ),
             "backfill_samples": GaugeMetricFamily(
                 "anomaly_detector_backfill_samples",
                 "Samples replayed by the startup backfill",
@@ -153,6 +158,7 @@ class DetectorCollector:
             det["last_ok"].add_metric([name], st.last_evaluation_ts)
             det["backfill"].add_metric([name], 1 if st.backfill_complete else 0)
             det["backfill_samples"].add_metric([name], st.backfill_samples)
+            det["startup_catchup"].add_metric([name], st.startup_catchup_samples)
 
         yield from fam.values()
         yield from det.values()

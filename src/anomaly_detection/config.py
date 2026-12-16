@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -92,6 +93,7 @@ class TLSConfig(_Strict):
 
 class DatasourceConfig(_Strict):
     url: str
+    protocol: Literal["prometheus", "mcp"] = "prometheus"
     # Everything between the base URL and /api/v1, for example /select/0/prometheus for a
     # VictoriaMetrics cluster vmselect, or /prometheus for Mimir.
     path_prefix: str = ""
@@ -117,6 +119,20 @@ class DatasourceConfig(_Strict):
         if not v:
             return ""
         return "/" + v.strip("/")
+
+    @model_validator(mode="after")
+    def _transport(self) -> DatasourceConfig:
+        if self.protocol == "mcp":
+            if self.path_prefix:
+                raise ValueError("use the full MCP endpoint URL and omit path_prefix")
+            if self.tls.insecure_skip_verify:
+                raise ValueError("MCP requires TLS verification")
+            parts = urlsplit(self.url)
+            if not parts.hostname or parts.username is not None or parts.query or parts.fragment:
+                raise ValueError("MCP needs an endpoint without user info, query or fragment")
+            if parts.scheme != "https" and (self.auth.type != "none" or self.headers):
+                raise ValueError("use https:// for authenticated MCP requests")
+        return self
 
     @property
     def api_base(self) -> str:
@@ -216,6 +232,13 @@ class Config(_Strict):
 
     @model_validator(mode="after")
     def _unique(self) -> Config:
+        if self.datasource.protocol == "mcp":
+            for d in self.detectors:
+                if not d.timestamp_query or not d.timestamp_query.strip():
+                    raise ValueError("MCP metrics require timestamp_query")
+                step = self.interval_of(d)
+                if not 15 <= step <= 86400 or not step.is_integer():
+                    raise ValueError("MCP interval must be 15 to 86400 whole seconds")
         names = [d.name for d in self.detectors]
         dup = {n for n in names if names.count(n) > 1}
         if dup:

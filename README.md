@@ -154,6 +154,27 @@ Notes:
 - `interval` is also the spacing of model samples. Backfill uses the same step, so a long
   backfill at a short interval means many samples (10000 per request, chunked automatically).
   RCF costs a few milliseconds per sample and needs `sample_size` (default 1024) samples before it scores, so keep its backfill short or its interval longer.
+- `timestamp_query` optionally returns the source observation time in Unix seconds per matching
+  label set. PromQL can return an older observation with the current evaluation timestamp.
+  Set this query when the original sample time matters. Without it the detector can only check
+  the timestamp in the query response. This adds a second read to each evaluation and replay.
+- `max_sample_age` limits the age at evaluation (default one interval, capped at `stale_after`).
+  Missing, repeated, backwards, future and older timestamps are skipped in live and backfill
+  data. A gap over `stale_after` retires the model. Use an evaluation interval at least as
+  long as the source scrape interval.
+
+For an aggregate, keep the same labels in both queries. Taking the minimum here checks the
+oldest contributing series still returned by the store. Monitor missing targets separately.
+
+```yaml
+detectors:
+  - name: queue_depth
+    query: max by (service) (queue_items)
+    timestamp_query: min by (service) (timestamp(queue_items))
+    interval: 60s
+    max_sample_age: 90s
+    direction: above
+```
 
 ## Output metrics
 
@@ -164,6 +185,7 @@ original label named `detector` is exported as `exported_detector`):
 |---|---|
 | `anomaly_score` | 0 normal to 1 certainly anomalous |
 | `anomaly_value` | the value that was scored |
+| `anomaly_sample_timestamp_seconds` | Unix seconds of the sample behind the score, using the source time when `timestamp_query` is configured |
 | `anomaly_expected` | expected value according to the model |
 | `anomaly_upper_band`, `anomaly_lower_band` | expected band (models that have one) |
 | `anomaly_tier` | `ensemble` model only: 0 none, 1 ai analysis stage (score 0.5 or more), 2 human stage (score 0.9 or more) |
@@ -180,6 +202,7 @@ Detector level (label `detector`):
 | `anomaly_detector_series_dropped` | series skipped in the last evaluation because of the limits |
 | `anomaly_detector_query_failures_total` | failed queries |
 | `anomaly_detector_query_empty_total` | queries that returned nothing |
+| `anomaly_detector_samples_rejected_total` | live samples rejected by timestamp checks |
 | `anomaly_detector_evaluations_total` | evaluations run |
 | `anomaly_detector_evaluation_lag_seconds` | scheduled time to completion |
 | `anomaly_detector_evaluation_duration_seconds` | duration of the last evaluation |
@@ -190,6 +213,23 @@ Process metrics from `prometheus_client` are included. `/healthz` is 200 while a
 threads are alive. `/readyz` is 200 once every detector finished its startup backfill.
 
 ## Alerting
+
+The sidecar only exports metrics. A failed query clears readiness immediately. If a single
+series disappears or its sample is rejected, only that series loses its score and tier. If
+the evaluation loop stalls, the exporter drops a score after two intervals plus five seconds.
+The following optional filter retains the numeric tier (1 or 2) for fresh ensemble observations
+at a 60-second interval. Match all labels to keep each detector and series isolated. Adjust the
+125-second bound for other intervals. Repeated scrapes of one sample share its timestamp.
+
+```promql
+(anomaly_tier >= 1)
+  and (anomaly_detector_ready == 1)
+  and (time() - anomaly_sample_timestamp_seconds >= 0)
+  and (time() - anomaly_sample_timestamp_seconds <= 125)
+```
+
+Apply persistence to distinct observations before acting. These are detection stages and
+carry no permission to execute a remediation.
 
 Make the store scrape `:8080/metrics`, then alert on the score. For the default ensemble the
 score is 0.5 at the threshold of the first stage (1 alert per series per day on the calibration

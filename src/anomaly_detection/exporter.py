@@ -48,6 +48,10 @@ class DetectorCollector:
                 "anomaly_score", "Anomaly score from 0 (normal) to 1 (certainly anomalous)"
             ),
             "anomaly_value": GaugeMetricFamily("anomaly_value", "Observed value that was scored"),
+            "anomaly_sample_timestamp_seconds": GaugeMetricFamily(
+                "anomaly_sample_timestamp_seconds",
+                "Unix seconds of the observation behind the current score",
+            ),
             "anomaly_expected": GaugeMetricFamily(
                 "anomaly_expected", "Expected value according to the model"
             ),
@@ -92,6 +96,11 @@ class DetectorCollector:
                 "Queries that succeeded but returned no series",
                 labels=["detector"],
             ),
+            "rejected": CounterMetricFamily(
+                "anomaly_detector_samples_rejected",
+                "Live values rejected for a missing, stale, future or repeated timestamp",
+                labels=["detector"],
+            ),
             "evals": CounterMetricFamily(
                 "anomaly_detector_evaluations", "Evaluations run", labels=["detector"]
             ),
@@ -129,6 +138,7 @@ class DetectorCollector:
             det["dropped"].add_metric([name], st.series_dropped)
             det["failures"].add_metric([name], st.query_failures)
             det["empty"].add_metric([name], st.query_empty)
+            det["rejected"].add_metric([name], st.samples_rejected)
             det["evals"].add_metric([name], st.evaluations)
             det["lag"].add_metric([name], st.evaluation_lag)
             det["duration"].add_metric([name], st.evaluation_duration)
@@ -144,7 +154,7 @@ class DetectorCollector:
         fresh_for = 2 * st.interval + 5
         with st.lock:
             items = [
-                (k, p.last_result, p.last_timestamp, p.components())
+                (k, p.last_result if k in st.fresh else None, st.last_seen[k], p.components())
                 for k, p in st.pipelines.items()
             ]
         for key, result, last_ts, comps in items:
@@ -155,7 +165,7 @@ class DetectorCollector:
                     {**dict(zip(names, values, strict=True)), "component": comp},
                     float(on),
                 )
-            if result is None or now - last_ts > fresh_for:
+            if result is None or not 0 <= now - last_ts <= fresh_for:
                 # Warming up, or no fresh sample: report state only, no score.
                 fam["anomaly_detector_ready"].add_sample(
                     "anomaly_detector_ready", dict(zip(names, values, strict=True)), 0.0
@@ -163,6 +173,9 @@ class DetectorCollector:
                 continue
             lab = dict(zip(names, values, strict=True))
             fam["anomaly_detector_ready"].add_sample("anomaly_detector_ready", lab, 1.0)
+            fam["anomaly_sample_timestamp_seconds"].add_sample(
+                "anomaly_sample_timestamp_seconds", lab, last_ts
+            )
             fam["anomaly_score"].add_sample("anomaly_score", lab, result.score)
             if result.tier is not None:
                 fam["anomaly_tier"].add_sample("anomaly_tier", lab, float(result.tier))

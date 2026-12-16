@@ -6,7 +6,7 @@ from prometheus_client.parser import text_string_to_metric_families
 
 from anomaly_detection.config import Config
 from anomaly_detection.exporter import make_server, serve_in_thread
-from anomaly_detection.prom import PromClient, QueryError
+from anomaly_detection.prom import InstantSample, PromClient, QueryError
 from anomaly_detection.runner import Runner
 
 from .conftest import matrix, vector
@@ -261,3 +261,153 @@ def test_discarded_pipelines_are_closed(fake_prom, monkeypatch):
     assert deleted() == {cold_sid, warm_sid} and sid(rebuilt) not in deleted()
     runner._apply(st, end + 100 * STEP, [])  # nothing seen for a long time: stale removal
     assert not st.pipelines and deleted() == {cold_sid, warm_sid, sid(rebuilt)}
+
+
+def read_export(runner, now):
+    from unittest.mock import patch
+
+    from prometheus_client import generate_latest
+
+    from anomaly_detection.exporter import build_registry
+
+    with patch("anomaly_detection.exporter.time.time", return_value=now):
+        return samples(generate_latest(build_registry(runner)).decode())
+
+
+def test_missing_failure_partial_and_recovery_change_readiness_immediately(fake_prom):
+    end, _ = history()
+    series = [{"node": s} for s in ("a", "b")]
+    data = [(m, [(end, "2")]) for m in series]
+    fake_prom.handler = lambda p, q: (200, matrix(*data))
+    _, runner = build(fake_prom, model={"kind": "static", "upper": 1})
+    st = runner.states[0]
+    runner.backfill(st, end)
+    assert len(read_export(runner, end)["anomaly_score"]) == 2
+
+    tick = end + STEP
+    fake_prom.handler = lambda p, q: (200, vector((series[0], tick - 2, "3")))
+    runner.evaluate(st, tick)
+    metrics = read_export(runner, tick)
+    assert {s.labels["node"]: s.value for s in metrics["anomaly_detector_ready"]} == {
+        "a": 1,
+        "b": 0,
+    }
+    (score,) = metrics["anomaly_score"]
+    (stamp,) = metrics["anomaly_sample_timestamp_seconds"]
+    assert score.labels == stamp.labels == {"node": "a", "detector": "req"}
+    assert stamp.value == tick - 2
+
+    for status, response in [(503, {}), (200, vector())]:
+        tick += STEP
+        fake_prom.handler = lambda p, q, a=status, b=response: (a, b)
+        runner.evaluate(st, tick)
+        metrics = read_export(runner, tick)
+        assert "anomaly_score" not in metrics
+        assert "anomaly_sample_timestamp_seconds" not in metrics
+        assert sum(s.value for s in metrics["anomaly_detector_ready"]) == 0
+    assert st.query_failures == st.query_empty == 1
+    tick += STEP
+    fake_prom.handler = lambda p, q: (200, vector((series[1], tick, "3")))
+    runner.evaluate(st, tick)
+    assert read_export(runner, tick)["anomaly_score"][0].labels["node"] == "b"
+
+
+def test_stale_repeated_and_future_points_cannot_train_or_keep_a_series_alive(fake_prom):
+    end, _ = history()
+    labels = {"node": "n"}
+    fake_prom.handler = lambda p, q: (200, matrix((labels, [(end, "2")])))
+    _, runner = build(fake_prom, model={"kind": "static", "upper": 1}, stale_after="4m")
+    st = runner.states[0]
+    runner.backfill(st, end)
+    (pipe,) = st.pipelines.values()
+    for i, stamp in enumerate([end, end + 5, end + 999, end - STEP, end], 1):
+        tick = end + i * STEP
+        fake_prom.handler = lambda p, q, t=stamp: (200, vector((labels, t, "42")))
+        runner.evaluate(st, tick)
+        assert pipe.samples == 1
+        assert "anomaly_score" not in read_export(runner, tick)
+    assert not st.pipelines
+    assert st.samples_rejected == 5
+
+
+def test_source_timestamp_query_filters_backfill_and_live_lookback(fake_prom):
+    end, _ = history()
+    labels = {"node": "n"}
+    clock = "min by (node) (timestamp(queue_depth))"
+    grid = [end - i * STEP for i in reversed(range(5))]
+    # Same source sample twice, a missing observation and a stale source.
+    times = [grid[0] - 1, grid[0] - 1, None, grid[0], end - 5]
+
+    def backfill(p, q):
+        values = times if q["query"] == clock else [2] * len(grid)
+        return 200, matrix(
+            (labels, [(t, str(v)) for t, v in zip(grid, values, strict=True) if v is not None])
+        )
+
+    fake_prom.handler = backfill
+    _, runner = build(
+        fake_prom,
+        model={"kind": "static", "upper": 1},
+        timestamp_query=clock,
+        max_sample_age="90s",
+    )
+    st = runner.states[0]
+    runner.backfill(st, end)
+    (pipe,) = st.pipelines.values()
+    assert st.backfill_samples == pipe.samples == 2
+    assert read_export(runner, end)["anomaly_sample_timestamp_seconds"][0].value == end - 5
+    for i, obs in enumerate([end - 5, end + 100, None, end + 241], 1):
+        tick = end + STEP * i
+
+        def live(p, q, observation=obs, t=tick):
+            if q["query"] == clock:
+                return 200, vector() if observation is None else vector(
+                    (labels, t, str(observation))
+                )
+            return 200, vector((labels, t, "3"))
+
+        fake_prom.handler = live
+        runner.evaluate(st, tick)
+        metrics = read_export(runner, tick)
+        if i == 2:
+            assert metrics["anomaly_sample_timestamp_seconds"][0].value == obs
+        else:
+            assert "anomaly_score" not in metrics
+    assert pipe.samples == 3
+
+
+def test_backfill_and_live_do_not_resurrect_a_model_after_expiry(fake_prom):
+    end, _ = history()
+    labels = {"node": "n"}
+    old = [(end - 6 * STEP, "1"), (end - 5 * STEP, "1")]
+    fake_prom.handler = lambda p, q: (200, matrix((labels, [*old, (end, "99")])))
+    _, runner = build(
+        fake_prom, model={"kind": "static", "upper": 1}, warmup_samples=2, stale_after="2m"
+    )
+    st = runner.states[0]
+    runner.backfill(st, end)
+    (pipe,) = st.pipelines.values()
+    assert pipe.samples == 1
+    assert "anomaly_score" not in read_export(runner, end)
+    # Lose telemetry long enough to forget that series. Range reads still
+    # return the pre-outage history on the next cold start.
+    runner._apply(st, end + 3 * STEP, [])
+    runner._apply(st, end + 4 * STEP, [InstantSample((("node", "n"),), end + 4 * STEP, 99.0)])
+    (new,) = st.pipelines.values()
+    assert new is not pipe and new.samples == 1
+    assert "anomaly_score" not in read_export(runner, end + 4 * STEP)
+
+
+def test_delayed_but_regular_observations_keep_the_model(fake_prom):
+    end, _ = history()
+    fake_prom.handler = lambda p, q: (200, matrix())
+    _, runner = build(
+        fake_prom, model={"kind": "static", "upper": 1}, warmup_samples=2, stale_after="60s"
+    )
+    st = runner.states[0]
+    runner.backfill(st, end)
+    for tick in [end + STEP, end + 2 * STEP]:
+        runner._apply(st, tick, [InstantSample((), tick - 2, 99.0)])
+    (pipe,) = st.pipelines.values()
+    assert pipe.samples == 2
+    assert read_export(runner, end + 2 * STEP)["anomaly_score"][0].value == 1.0

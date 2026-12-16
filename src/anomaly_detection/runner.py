@@ -25,7 +25,10 @@ class DetectorState:
     max_series: int
     stale_after: float
     pipelines: dict[LabelKey, SeriesPipeline] = field(default_factory=dict)
+    # Model time is the evaluation grid. Source observation time can lag it.
     last_seen: dict[LabelKey, float] = field(default_factory=dict)
+    fresh: set[LabelKey] = field(default_factory=set)
+    samples_rejected: int = 0
     # Series that were created from live data without any replayed history. They get a
     # backfill later, because the store may not have answered the startup backfill yet
     # (freshly seeded data is not searchable for a moment) or the series is new.
@@ -42,6 +45,11 @@ class DetectorState:
     evaluation_lag: float = 0.0
     evaluation_duration: float = 0.0
     thread_alive: bool = True
+
+    def current(self, tick: float, observed: float) -> bool:
+        return (
+            0 <= tick - observed <= min(self.cfg.max_sample_age or self.interval, self.stale_after)
+        )
 
 
 class Runner:
@@ -142,6 +150,31 @@ class Runner:
             tolerance_ratio=d.tolerance.ratio,
         )
 
+    def _history(
+        self, st: DetectorState, start: float, end: float
+    ) -> dict[LabelKey, tuple[list[tuple[float, float]], float]]:
+        data = self._client.query_range(st.cfg.query, start, end, st.interval)
+        clocks = (
+            self._client.query_range(st.cfg.timestamp_query, start, end, st.interval)
+            if st.cfg.timestamp_query and data
+            else None
+        )
+        history = {}
+        for key, points in data.items():
+            times = dict(clocks.get(key, [])) if clocks is not None else None
+            valid = []
+            last = -math.inf
+            for tick, value in points:
+                observed = tick if times is None else times.get(tick, math.nan)
+                if start <= tick <= end and observed > last and st.current(tick, observed):
+                    if valid and tick - valid[-1][0] > st.stale_after:
+                        valid.clear()  # live evaluation would have retired the model
+                    valid.append((tick, value))
+                    last = observed
+            if valid:
+                history[key] = (valid, last)
+        return history
+
     def backfill(self, st: DetectorState, now: float) -> None:
         """Replay history into fresh models. Raises QueryError if the store cannot answer.
 
@@ -149,7 +182,7 @@ class Runner:
         """
         end = math.floor(now / st.interval) * st.interval
         start = math.floor((now - st.backfill) / st.interval) * st.interval
-        data = self._client.query_range(st.cfg.query, start, end, st.interval)
+        data = self._history(st, start, end)
         fed = 0
         dropped = 0
         with st.lock:
@@ -157,10 +190,11 @@ class Runner:
                 old.close()
             st.pipelines.clear()
             st.last_seen.clear()
+            st.fresh.clear()
             st.cold.clear()
             for key in sorted(data):
-                points = data[key]
-                if not points or end - points[-1][0] > st.stale_after:
+                points, last = data[key]
+                if end - points[-1][0] > st.stale_after:
                     continue  # series is already gone, do not spend a model on it
                 pipe = self._new_pipeline(st, key)
                 if pipe is None:
@@ -170,7 +204,9 @@ class Runner:
                     pipe.update(ts, value)
                 fed += len(points)
                 st.pipelines[key] = pipe
-                st.last_seen[key] = points[-1][0]
+                st.last_seen[key] = last
+                if points[-1][0] == end:
+                    st.fresh.add(key)
             st.series_dropped = dropped
             st.backfill_samples = fed
             st.backfill_complete = True
@@ -188,7 +224,24 @@ class Runner:
         started = time.monotonic()
         try:
             samples = self._client.query_instant(st.cfg.query, ts)
+            if samples and st.cfg.timestamp_query:
+                times = {
+                    s.labels: s.value
+                    for s in self._client.query_instant(st.cfg.timestamp_query, ts)
+                    if st.current(ts, s.timestamp)
+                }
+                samples = [
+                    InstantSample(
+                        s.labels,
+                        times.get(s.labels, math.nan) if st.current(ts, s.timestamp) else math.nan,
+                        s.value,
+                    )
+                    for s in samples
+                ]
         except QueryError as exc:
+            with st.lock:
+                st.fresh.clear()
+                self._expire(st, ts)
             st.query_failures += 1
             log.warning("query for %s failed: %s", st.cfg.name, exc)
             self._finish(st, ts, started)
@@ -198,10 +251,25 @@ class Runner:
         self._apply(st, ts, samples)
         self._finish(st, ts, started)
 
+    @staticmethod
+    def _expire(st: DetectorState, ts: float) -> None:
+        for key in [k for k, p in st.pipelines.items() if ts - p.last_timestamp > st.stale_after]:
+            st.pipelines.pop(key).close()
+            del st.last_seen[key]
+            st.cold.discard(key)
+
     def _apply(self, st: DetectorState, ts: float, samples: list[InstantSample]) -> None:
         dropped = 0
+        live = {}
         with st.lock:
+            st.fresh.clear()
+            self._expire(st, ts)
             for s in sorted(samples, key=lambda x: x.labels):
+                if not st.current(ts, s.timestamp) or s.timestamp <= st.last_seen.get(
+                    s.labels, -math.inf
+                ):
+                    st.samples_rejected += 1
+                    continue
                 pipe = st.pipelines.get(s.labels)
                 if pipe is None:
                     pipe = self._new_pipeline(st, s.labels)
@@ -210,17 +278,20 @@ class Runner:
                         continue
                     st.pipelines[s.labels] = pipe
                     st.cold.add(s.labels)
+                if ts <= pipe.last_timestamp:
+                    st.samples_rejected += 1
+                    continue
                 pipe.update(ts, s.value)
-                st.last_seen[s.labels] = ts
-            for key in [k for k, seen in st.last_seen.items() if ts - seen > st.stale_after]:
-                st.pipelines.pop(key).close()
-                del st.last_seen[key]
-                st.cold.discard(key)
+                st.last_seen[s.labels] = s.timestamp
+                st.fresh.add(s.labels)
+                live[s.labels] = s
             st.series_dropped = dropped
             st.last_evaluation_ts = ts
-        self._backfill_cold(st, ts, {s.labels: s.value for s in samples})
+        self._backfill_cold(st, ts, live)
 
-    def _backfill_cold(self, st: DetectorState, ts: float, live: dict[LabelKey, float]) -> None:
+    def _backfill_cold(
+        self, st: DetectorState, ts: float, live: dict[LabelKey, InstantSample]
+    ) -> None:
         """Give series that started without history a replay of their past, at most once per
         two intervals. The model is rebuilt from the replay, so samples stay in time order."""
         if not st.cold or ts - st.last_history_attempt < 2 * st.interval:
@@ -229,25 +300,33 @@ class Runner:
         end = math.floor(ts / st.interval) * st.interval
         start = math.floor((ts - st.backfill) / st.interval) * st.interval
         try:
-            data = self._client.query_range(st.cfg.query, start, end, st.interval)
+            data = self._history(st, start, end)
         except QueryError as exc:
             log.warning("history for new series of %s failed, will retry: %s", st.cfg.name, exc)
             return
         with st.lock:
-            for key in list(st.cold):
-                points = data.get(key)
-                if points:
-                    pipe = self._new_pipeline(st, key, ignore_limits=True)
-                    if pipe is not None:
-                        for t, v in points:
-                            pipe.update(t, v)
-                        if key in live:
-                            pipe.update(ts, live[key])  # ignored if the replay already has it
-                        old = st.pipelines.get(key)
-                        if old is not None:
-                            old.close()
-                        st.pipelines[key] = pipe
+            for key in st.cold.intersection(live):
                 st.cold.discard(key)
+                if key not in data:
+                    continue
+                points, last = data[key]
+                # Never rewind the live observation or replay an expired model.
+                if ts - points[-1][0] > st.stale_after or last > live[key].timestamp:
+                    continue
+                if last == live[key].timestamp:
+                    points.pop()  # use the live value exactly once, at this tick
+                elif points[-1][0] == ts:
+                    continue  # the two reads disagree about the latest observation
+                old = st.pipelines[key]
+                if len(points) + 1 <= old.samples:
+                    continue
+                pipe = self._new_pipeline(st, key, ignore_limits=True)
+                if pipe is not None:
+                    for t, v in points:
+                        pipe.update(t, v)
+                    pipe.update(ts, live[key].value)
+                    old.close()
+                    st.pipelines[key] = pipe
         log.info("late backfill of %s done for new series", st.cfg.name)
 
     def _finish(self, st: DetectorState, ts: float, started: float) -> None:

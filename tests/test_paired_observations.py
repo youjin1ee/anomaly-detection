@@ -133,3 +133,50 @@ def test_clipped_pair_does_not_retry_as_two_separate_calls():
     st = app.states[0]
     app.evaluate(st, 1200)
     assert calls == [1] and st.query_failures == 1 and not st.fresh
+
+
+def test_pairing_multiple_series_joins_by_labels_and_tick_across_chunk_boundaries():
+    calls = []
+
+    def handle(request):
+        args = read(request)
+        start, end = int(args["start"]), int(args["end"])
+        calls.append((start, end))
+        ticks = range(start, end + 1, 60)
+        payload = matrix([[t, 8] for t in ticks], [[t, t - 2] for t in ticks])
+        extra = matrix([[t, 12] for t in ticks], [[t, t - 9] for t in ticks if t != 2400])
+        for row in extra["series"]:
+            row["metric"]["service"] = "worker"
+        payload["series"] = extra["series"][:1] + payload["series"] + extra["series"][1:]
+        payload["series_total"] = 4
+        return frame(request, payload)
+
+    app = client(handle)
+    points = app._history(app.states[0], 1200, 4800)
+    assert calls == [(1200, 4740), (4740, 4800)]
+    api = [(t, 8) for t in range(1200, 4801, 60)]
+    job = [(t, 12) for t in range(1200, 4801, 60) if t != 2400]
+    assert points == {KEY: (api, 4798), (("service", "worker"),): (job, 4791)}
+
+
+def test_mcp_uses_separate_requests_by_default():
+    cfg = config(False)
+    seen = []
+
+    def handle(req):
+        expr = read(req)["query"]
+        seen.append(expr)
+        return frame(req, data([[1200, 1198 if "timestamp(" in expr else 7]]))
+
+    detector = cfg.detectors[0]
+    cfg = Config.model_validate(
+        {
+            "datasource": cfg.datasource,
+            "detectors": [detector.model_dump(exclude={"pair_queries"})],
+        }
+    )
+    app = Runner(cfg, PromClient(cfg.datasource, transport=httpx.MockTransport(handle)))
+    st = app.states[0]
+    app.backfill(st, 1200)
+    assert st.last_seen == {KEY: 1198}
+    assert seen == [detector.query, detector.timestamp_query]

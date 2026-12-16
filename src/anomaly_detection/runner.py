@@ -148,6 +148,8 @@ class Runner:
             min_expected=d.min_expected,
             tolerance_amount=d.tolerance.amount,
             tolerance_ratio=d.tolerance.ratio,
+            confirm_samples=d.confirm_samples,
+            interval=st.interval,
         )
 
     def _history(

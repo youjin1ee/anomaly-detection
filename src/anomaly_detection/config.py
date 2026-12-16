@@ -163,6 +163,8 @@ class DetectorConfig(_Strict):
     # with parameters but no kind keeps meaning seasonal.
     model: ModelConfig = Field(default_factory=lambda: ModelConfig(kind="ensemble"))
     warmup_samples: int | None = Field(default=None, ge=1)
+    # Apply a consecutive-sample check after the guards, for instant-query consumers.
+    confirm_samples: int = Field(default=1, strict=True, ge=1, le=60)
     # Absolute floor: when the expected value is below this, scores are suppressed
     # (low traffic protection). A drop from a large expected value to zero is still scored.
     min_expected: float = 0.0

@@ -411,3 +411,23 @@ def test_delayed_but_regular_observations_keep_the_model(fake_prom):
     (pipe,) = st.pipelines.values()
     assert pipe.samples == 2
     assert read_export(runner, end + 2 * STEP)["anomaly_score"][0].value == 1.0
+
+
+def test_confirmation_exposes_raw_but_holds_signal_across_scrapes(fake_prom):
+    end, _ = history()
+    fake_prom.handler = lambda p, q: (200, matrix())
+    _, runner = build(fake_prom, model={"kind": "static", "upper": 1}, confirm_samples=2)
+    st = runner.states[0]
+    runner.backfill(st, end)
+    for i, value, confirmed in [(1, 2, 0), (2, 3, 1), (3, None, None), (4, 2, 0), (5, 3, 1)]:
+        tick = end + i * STEP
+        runner._apply(st, tick, [] if value is None else [InstantSample((), tick, value)])
+        for _ in range(2):
+            metrics = read_export(runner, tick)
+            if value is None:
+                assert "anomaly_instant_score" not in metrics
+                assert "anomaly_score" not in metrics
+            else:
+                assert metrics["anomaly_instant_score"][0].value == 1
+                assert metrics["anomaly_score"][0].value == confirmed
+                assert "anomaly_instant_tier" not in metrics

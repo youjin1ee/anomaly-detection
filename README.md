@@ -174,7 +174,19 @@ detectors:
     interval: 60s
     max_sample_age: 90s
     direction: above
+    confirm_samples: 2
 ```
+
+`confirm_samples` defaults to 1. For instant-query consumers, set it to 2 or 3 to require
+consecutive detector observations before reporting a threshold crossing. This applies to
+both stages, including forced zero drops. At a one-minute cadence, 2 adds at least one
+minute of delay and misses isolated one-minute incidents. Keep 1 if alert rules already
+require persistence or an immediate response is essential.
+
+Confirmation takes the lowest guarded score and corresponding tier over the last N
+evaluations, or 0 until the window fills. A gap breaks the run. Repeated scrapes cannot
+confirm a sample. Value, expected value and timestamp always describe the newest observation.
+When confirmation is enabled, use the instant metrics below to inspect isolated spikes.
 
 ## Output metrics
 
@@ -184,6 +196,7 @@ original label named `detector` is exported as `exported_detector`):
 | metric | meaning |
 |---|---|
 | `anomaly_score` | 0 normal to 1 certainly anomalous |
+| `anomaly_instant_score`, `anomaly_instant_tier` | guarded score and ensemble tier before confirmation, only with `confirm_samples > 1` |
 | `anomaly_value` | the value that was scored |
 | `anomaly_sample_timestamp_seconds` | Unix seconds of the sample behind the score, using the source time when `timestamp_query` is configured |
 | `anomaly_expected` | expected value according to the model |

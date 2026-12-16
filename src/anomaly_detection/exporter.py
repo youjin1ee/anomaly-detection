@@ -47,6 +47,12 @@ class DetectorCollector:
             "anomaly_score": GaugeMetricFamily(
                 "anomaly_score", "Anomaly score from 0 (normal) to 1 (certainly anomalous)"
             ),
+            "anomaly_instant_score": GaugeMetricFamily(
+                "anomaly_instant_score", "Guarded score before consecutive-sample confirmation"
+            ),
+            "anomaly_instant_tier": GaugeMetricFamily(
+                "anomaly_instant_tier", "Guarded ensemble tier before confirmation"
+            ),
             "anomaly_value": GaugeMetricFamily("anomaly_value", "Observed value that was scored"),
             "anomaly_sample_timestamp_seconds": GaugeMetricFamily(
                 "anomaly_sample_timestamp_seconds",
@@ -179,6 +185,14 @@ class DetectorCollector:
             fam["anomaly_score"].add_sample("anomaly_score", lab, result.score)
             if result.tier is not None:
                 fam["anomaly_tier"].add_sample("anomaly_tier", lab, float(result.tier))
+            if result.instant_score is not None:
+                fam["anomaly_instant_score"].add_sample(
+                    "anomaly_instant_score", lab, result.instant_score
+                )
+            if result.instant_tier is not None:
+                fam["anomaly_instant_tier"].add_sample(
+                    "anomaly_instant_tier", lab, float(result.instant_tier)
+                )
             fam["anomaly_value"].add_sample("anomaly_value", lab, result.value)
             fam["anomaly_expected"].add_sample("anomaly_expected", lab, result.expected)
             if result.upper is not None:

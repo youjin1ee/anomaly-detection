@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections import deque
 from dataclasses import dataclass
 
 from .models import Model
@@ -16,6 +18,8 @@ class Result:
     lower: float | None
     upper: float | None
     tier: int | None = None
+    instant_score: float | None = None
+    instant_tier: int | None = None
 
 
 def apply_guards(
@@ -51,7 +55,15 @@ class SeriesPipeline:
         min_expected: float = 0.0,
         tolerance_amount: float = 0.0,
         tolerance_ratio: float = 0.0,
+        confirm_samples: int = 1,
+        interval: float | None = None,
     ):
+        if confirm_samples < 1 or (confirm_samples > 1 and (interval is None or interval <= 0)):
+            raise ValueError("confirmation needs a positive sample count and evaluation interval")
+        self._interval = interval
+        self._window: deque[tuple[float, int]] | None = (
+            deque(maxlen=confirm_samples) if confirm_samples > 1 else None
+        )
         self._model = model
         self._direction = direction
         self._warmup = warmup_samples
@@ -85,10 +97,14 @@ class SeriesPipeline:
         """
         if timestamp <= self.last_timestamp:
             return None
+        if self._window and not math.isclose(timestamp - self.last_timestamp, self._interval):
+            self._window.clear()
         self.last_timestamp = timestamp
         out = self._model.update(timestamp, value)
         self.samples += 1
         if out is None or self.samples < self._warmup:
+            if self._window:
+                self._window.clear()
             self.last_result = None
             return None
 
@@ -104,5 +120,27 @@ class SeriesPipeline:
 
         # The tier and score are two views of the same guarded observation.
         tier = 0 if score == 0 and out.tier is not None else out.tier
-        self.last_result = Result(timestamp, value, score, out.expected, out.lower, out.upper, tier)
+        instant_score = instant_tier = None
+        if self._window is not None:
+            # Minimum over the last N scores passes a threshold iff all N did.
+            # Require a full window. A low current point ends a run immediately.
+            instant_score, instant_tier = score, tier
+            self._window.append((score, tier or 0))
+            if len(self._window) == self._window.maxlen:
+                score, confirmed = min(self._window)
+            else:
+                score, confirmed = 0.0, 0
+            if tier is not None:
+                tier = confirmed
+        self.last_result = Result(
+            timestamp,
+            value,
+            score,
+            out.expected,
+            out.lower,
+            out.upper,
+            tier,
+            instant_score,
+            instant_tier,
+        )
         return self.last_result

@@ -194,6 +194,18 @@ residuals when the daily gate is on. It never raises a critical alert. Start in 
 mode and compare with the default on your own data. See the
 [injection benchmark and trade-offs](docs/results/sustained-shift.md).
 
+For a large, stable baseline, the default 5% guard may hide a meaningful change.
+With `sustained_shift: true`, you can set `sustained_min_delta` to a positive finite
+amount in the metric's units. For example, if a capacity gauge is measured in MiB,
+`sustained_min_delta: 256` requires **more than** 256 MiB of displacement in both the
+window and the latest sample. This replaces the two percentage checks for the extra
+warning only. The calibrated thresholds, direction, sparse-series rule, outer
+`tolerance` and `confirm_samples` still apply. Instantaneous ensemble scoring and
+critical thresholds are unchanged. A two-sample jump by itself is too short for
+this additional warning. Evaluate on an unmodified control interval as well, since
+reducing the band can increase alerts. To replay the same guard, pass
+`--sustained-shift --sustained-min-delta 256` to `matrix_eval`.
+
 ### Read metrics over MCP
 
 The default source is the Prometheus HTTP API. For a stateless JSON-RPC endpoint that

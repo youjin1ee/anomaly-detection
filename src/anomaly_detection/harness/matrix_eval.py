@@ -95,22 +95,32 @@ def main() -> None:
     parser.add_argument("--direction", choices=("both", "above", "below"), default="above")
     parser.add_argument("--confirm-samples", type=int, default=1)
     parser.add_argument("--sustained-shift", action="store_true")
+    parser.add_argument(
+        "--sustained-min-delta", type=float, help="absolute shift band in metric units"
+    )
     parser.add_argument("--details", action="store_true", help="include individual scores")
     parser.add_argument("--include-labels", action="store_true")
     args = parser.parse_args()
     if args.end is not None and not math.isfinite(args.end):
         parser.error("--end must be finite")
+    model = {
+        "kind": "ensemble",
+        "metric_kind": args.metric_kind,
+        "sustained_shift": args.sustained_shift,
+    }
+    if args.sustained_min_delta is not None:
+        if not args.sustained_shift:
+            parser.error("--sustained-min-delta requires --sustained-shift")
+        if not math.isfinite(args.sustained_min_delta) or args.sustained_min_delta <= 0:
+            parser.error("--sustained-min-delta must be finite and positive")
+        model["sustained_min_delta"] = args.sustained_min_delta
     detector = DetectorConfig(
         name=args.name,
         query="offline",
         interval=args.step,
         direction=args.direction,
         confirm_samples=args.confirm_samples,
-        model={
-            "kind": "ensemble",
-            "metric_kind": args.metric_kind,
-            "sustained_shift": args.sustained_shift,
-        },
+        model=model,
     )
     state = DetectorState(detector, args.step, 0, 1, args.step * Defaults().stale_after_intervals)
     try:

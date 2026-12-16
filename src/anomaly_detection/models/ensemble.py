@@ -11,7 +11,9 @@ By default, streams the same steps as `ensemble/core.py` (a test keeps them equa
    threshold, 1.0 for a forced alert) and `tier` (0 none, 1 ai, 2 human).
 
 Optional `sustained_shift` adds a warning on a persistent change in the rolling median.
-It uses residuals when the daily gate selects the seasonal member. See
+Optional `sustained_min_delta` uses native units for this warning only, in place of
+the default 5% band. It applies to the window and the latest sample.
+The shift uses residuals when the daily gate selects the seasonal member. See
 `docs/results/sustained-shift.md` for the calibration and synthetic benchmark. Consecutive
 confirmation runs in the pipeline after the detector's own guards.
 
@@ -38,6 +40,7 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -135,7 +138,20 @@ class EnsembleModel:
         sustained = params.get("sustained_shift", False)
         if not isinstance(sustained, bool):
             raise ValueError("sustained_shift must be a boolean")
-        self._shift = SustainedShift() if sustained else None
+        delta = 0.0
+        if "sustained_min_delta" in params:
+            if not sustained:
+                raise ValueError("sustained_min_delta requires sustained_shift")
+            value = params["sustained_min_delta"]
+            try:
+                if isinstance(value, bool) or not isinstance(value, int | float):
+                    raise ValueError
+                delta = float(value)
+                if not math.isfinite(delta) or delta <= 0:
+                    raise ValueError
+            except (OverflowError, ValueError) as exc:
+                raise ValueError("sustained_min_delta must be finite and positive") from exc
+        self._shift = SustainedShift(delta) if sustained else None
         self._interval = interval
         self._last_slot: int | None = None
         self.cfg = EnsembleConfig(
@@ -149,7 +165,9 @@ class EnsembleModel:
         gate = params.get("seasonal_gate", DEFAULT_SEASONAL_GATE)
         self.gate = None if gate is None or "seasonal" in names else float(gate)
         # Calibrate both paths until the daily cycle gate selects one.
-        self._seasonal_shift = SustainedShift() if sustained and self.gate is not None else None
+        self._seasonal_shift = (
+            SustainedShift(delta) if sustained and self.gate is not None else None
+        )
         self.spec = EnsembleSpec(
             "ensemble",
             tuple(names),
@@ -179,6 +197,8 @@ class EnsembleModel:
             except AwsRcfUnavailable as exc:
                 self._member_down(n, str(exc))
         rc = self.cfg.rules
+        # The absolute floor is applied by SustainedShift, before pipeline guards.
+        self._shift_rules = replace(rc, tol_frac=0, tol_ratio=0) if delta else rc
         self._stride = stride_of(self.spd, rc.points)
         self._ring = _Ring(max((rc.points - 1) * self._stride + 1, self.spd))
         self._n = 0
@@ -302,7 +322,7 @@ class EnsembleModel:
         # A sustained change can only add a warning. Retain every higher score.
         if shifted is not None and result.tier == 0 and not self._excluded:
             direction = DIRECTION.get(self.info.kind, "both")
-            if not suppressed(value, shifted, direction, self._scale, self.cfg.rules):
+            if not suppressed(value, shifted, direction, self._scale, self._shift_rules):
                 return ModelOutput(0.5, shifted, tier=1)
         return result
 
@@ -361,6 +381,7 @@ def _factory(params: dict[str, Any], interval: float, seed: int) -> EnsembleMode
             "per_minute",
             "zero_is_real",
             "sustained_shift",
+            "sustained_min_delta",
         },
     )
     return EnsembleModel(params, interval, seed)

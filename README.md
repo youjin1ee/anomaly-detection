@@ -465,6 +465,21 @@ Check `components.awsrcf-nab` before comparing a run with the full ensemble.
 Keep recorded metrics and reports private. Point counts measure alert activity.
 Measuring recall and false alarms also requires event labels.
 
+Add `--episodes` to see when a confirmed warning began, escalated, or returned.
+It works independently of `--details` and `--include-labels`. Each series gets an
+`episodes` list, including an empty list when no alert was confirmed. Each entry
+groups adjacent evaluation ticks at tier 1 or 2. An escalation stays in the same
+episode. `start`, `last`, `first_critical` and `last_critical` use evaluation times
+in Unix seconds. The two critical times are null for a warning-only episode.
+`warning_points` and `critical_points` count the ticks in each tier.
+
+The `end_reason` is `normal` if the next scored tick returned to tier 0, `gap`
+if the next tick was missing or unscored, and `open` if the episode reached the
+requested end. `seconds_since_prior_critical` measures from the most recent
+critical tick in a previous episode to this start. It is null before the first
+critical episode and after a gap. A short interval can flag a recurrence for
+review. Replay summaries have no effect on live alerting.
+
 `anomaly-detection-boom` does the same replay on the [Datadog BOOM](https://huggingface.co/datasets/Datadog/BOOM)
 observability metrics (Apache-2.0), one univariate series per variate, and adds per resolution,
 domain and metric type breakdowns, simultaneous alerts and an experiment that calibrates a

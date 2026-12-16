@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ..config import Defaults, DetectorConfig
@@ -22,6 +22,64 @@ def read_matrix(path: Path) -> dict[LabelKey, list[tuple[float, float]]]:
     return parse_matrix(body)
 
 
+@dataclass
+class _Episode:
+    start: float
+    last: float
+    seconds_since_prior_critical: float | None
+    warning_points: int = 0
+    critical_points: int = 0
+    first_critical: float | None = None
+    last_critical: float | None = None
+    end_reason: str = "open"
+
+
+class _Episodes:
+    """Group confirmed tiers online, without retaining the full score trace."""
+
+    def __init__(self, step: float):
+        self.step = step
+        self.rows: list[_Episode] = []
+        self.active: _Episode | None = None
+        self.last_score: float | None = None
+        self.critical: float | None = None
+
+    def _close(self, reason: str) -> None:
+        if self.active is not None:
+            self.active.end_reason = reason
+            self.active = None
+
+    def add(self, ts: float, tier: int | None) -> None:
+        if tier is None or (
+            self.last_score is not None and not math.isclose(ts - self.last_score, self.step)
+        ):
+            self._close("gap")
+            self.critical = None
+        self.last_score = ts
+        if tier is None:
+            return
+        if tier == 0:
+            self._close("normal")
+            return
+        if self.active is None:
+            prior = None if self.critical is None else ts - self.critical
+            self.active = _Episode(ts, ts, prior)
+            self.rows.append(self.active)
+        self.active.last = ts
+        if tier == 2:
+            if self.active.first_critical is None:
+                self.active.first_critical = ts
+            self.active.critical_points += 1
+            self.active.last_critical = self.critical = ts
+        else:
+            self.active.warning_points += 1
+
+    def finish(self, end: float) -> list[dict]:
+        if self.last_score != end:
+            self._close("gap")
+        return [asdict(row) for row in self.rows]
+
+
 def replay(
     state: DetectorState,
     key: LabelKey,
@@ -29,6 +87,8 @@ def replay(
     times: dict[float, float] | None,
     end: float,
     details: bool,
+    *,
+    episodes: bool = False,
 ) -> dict:
     step = state.interval
     if any(not math.isclose((end - ts) % step, 0, abs_tol=1e-5) for ts, _ in points if ts <= end):
@@ -45,6 +105,7 @@ def replay(
     }
     if details:
         report["scores"] = []
+    events = _Episodes(step) if episodes else None
     pipe = None
     try:
         for ts, value, observed in state.observations(points, times, -math.inf, end):
@@ -56,6 +117,8 @@ def replay(
                 pipe = build_pipeline(state.cfg, key, step)
             report["accepted"] += 1
             result = pipe.update(ts, value)
+            if events is not None:
+                events.add(ts, result.tier if result is not None else None)
             if result is None:
                 continue
             report["scored"] += 1
@@ -77,6 +140,8 @@ def replay(
             status = "warming_up"
         else:
             status = "scored"
+        if events is not None:
+            report["episodes"] = events.finish(end)
         report["status"] = status
         return report
     finally:
@@ -102,6 +167,7 @@ def main() -> None:
         "--flat-rise-delta", type=float, help="upward step threshold after constant training"
     )
     parser.add_argument("--details", action="store_true", help="include individual scores")
+    parser.add_argument("--episodes", action="store_true", help="group confirmed alert runs")
     parser.add_argument("--include-labels", action="store_true")
     args = parser.parse_args()
     if args.end is not None and not math.isfinite(args.end):
@@ -145,7 +211,7 @@ def main() -> None:
         rows = []
         for key, points in sorted(data.items()):
             times = dict(clocks.get(key, [])) if clocks is not None else None
-            report = replay(state, key, points, times, end, args.details)
+            report = replay(state, key, points, times, end, args.details, episodes=args.episodes)
             if args.include_labels:
                 report["labels"] = dict(key)
             rows.append(report)

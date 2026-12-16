@@ -192,6 +192,16 @@ class DetectorConfig(_Strict):
     # Series that stop appearing are forgotten after this long.
     stale_after: float | None = None
 
+    @model_validator(mode="after")
+    def _flat_rise_confirmation(self) -> DetectorConfig:
+        if (
+            self.model.kind == "ensemble"
+            and "flat_rise_delta" in self.model.params
+            and self.confirm_samples < 2
+        ):
+            raise ValueError("flat_rise_delta requires confirm_samples >= 2")
+        return self
+
     @field_validator("name")
     @classmethod
     def _name(cls, v: str) -> str:

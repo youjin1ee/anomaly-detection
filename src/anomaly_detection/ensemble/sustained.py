@@ -27,8 +27,10 @@ class SustainedShift:
     Each residual uses its own causal reference, including on seasonal data.
     """
 
-    def __init__(self, min_delta: float = 0):
+    def __init__(self, min_delta: float = 0, flat_rise_delta: float = 0):
         self._min_delta = min_delta
+        self._flat_rise_delta = flat_rise_delta
+        self._flat: float | None = None
         self._window: deque[float] = deque(maxlen=REFERENCE + RECENT)
         self._cal: list[float] | None = []
         self.limit = math.inf
@@ -46,6 +48,12 @@ class SustainedShift:
 
     def update(self, value: float, gap: bool, calibrating: bool, offset: float = 0) -> float | None:
         """For periodic series, measure residuals around a past-only slot estimate."""
+        # Learn one exact level over the entire warm-up and calibration. A missing
+        # slot, drift or a seasonal residual permanently disqualifies this path.
+        if self._flat_rise_delta and self._cal is not None:
+            if gap or offset != 0 or (self._flat is not None and value != self._flat):
+                self._flat_rise_delta = 0
+            self._flat = value
         if gap or not math.isfinite(offset):
             self._window.clear()
             self._runs.clear()
@@ -73,6 +81,20 @@ class SustainedShift:
         # A nearly recovered sample cannot inherit a shift from its predecessors.
         if abs(current) <= self._min_delta:
             return None
+        # A fast candidate must follow a full window at the learned level. Count
+        # consecutive high readings separately from the 60 pre-rise observations.
+        # A detector using this option also requires consecutive guarded scores.
+        if (
+            self._flat_rise_delta
+            and math.isfinite(self.limit)
+            and self._flat == reference
+            and current > self._flat_rise_delta
+        ):
+            start = len(values)
+            while start > REFERENCE and values[start - 1] - reference > self._flat_rise_delta:
+                start -= 1
+            if all(v == reference for v in values[start - REFERENCE : start]):
+                return reference
         if floor > self._run_limit:
             return reference + offset
         if abs(shift) <= self.limit or current * shift <= 0:

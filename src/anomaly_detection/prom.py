@@ -10,12 +10,9 @@ from dataclasses import dataclass
 import httpx
 
 from .config import DatasourceConfig
+from .mcp_metrics import MAX_POINTS, MetricsRpc, QueryError
 
 LabelKey = tuple[tuple[str, str], ...]
-
-
-class QueryError(Exception):
-    """The data source could not answer. Callers must treat this as "no value", never as 0."""
 
 
 @dataclass(frozen=True)
@@ -103,7 +100,7 @@ class PromClient:
         self._cfg = cfg
         headers = dict(cfg.headers)
         auth: httpx.Auth | None = None
-        if cfg.auth.type == "bearer":
+        if cfg.auth.type == "bearer" and cfg.protocol != "mcp":
             headers["Authorization"] = f"Bearer {cfg.auth.resolve_token()}"
         elif cfg.auth.type == "basic":
             auth = httpx.BasicAuth(cfg.auth.username or "", cfg.auth.resolve_password())
@@ -113,7 +110,9 @@ class PromClient:
             timeout=cfg.timeout,
             verify=_build_verify(cfg) if transport is None else True,
             transport=transport,
+            trust_env=cfg.protocol != "mcp",
         )
+        self._rpc = MetricsRpc(cfg, self._http) if cfg.protocol == "mcp" else None
 
     def close(self) -> None:
         self._http.close()
@@ -138,6 +137,11 @@ class PromClient:
 
     def query_instant(self, query: str, ts: float) -> list[InstantSample]:
         """Instant query at ts. An empty list means the query matched nothing."""
+        if self._rpc is not None:
+            matrix = self.query_range(query, ts, ts, 60)
+            return [
+                InstantSample(key, ts, points[0][1]) for key, points in matrix.items() if points
+            ]
         data = self._get("/query", {"query": query, "time": ts})
         out: list[InstantSample] = []
         for key, item in _items(data, "vector"):
@@ -154,15 +158,25 @@ class PromClient:
 
         Points are returned sorted by time per series. Missing points stay missing.
         """
-        chunk_seconds = step * (self._cfg.max_points_per_request - 1)
+        if not math.isfinite(step) or step <= 0:
+            raise QueryError("invalid query step")
+        count = self._cfg.max_points_per_request
+        if self._rpc is not None:
+            if not 15 <= step <= 86400:
+                raise QueryError("MCP step outside supported range")
+            count = min(count, MAX_POINTS, math.floor(86400 / step) + 1)
+        chunk_seconds = step * (count - 1)
         result: dict[LabelKey, list[tuple[float, float]]] = {}
         cursor = start
         while cursor <= end:
             chunk_end = min(end, cursor + chunk_seconds)
-            data = self._get(
-                "/query_range",
-                {"query": query, "start": cursor, "end": chunk_end, "step": step},
-            )
+            if self._rpc is not None:
+                data = self._rpc.query(query, cursor, chunk_end, step)
+            else:
+                data = self._get(
+                    "/query_range",
+                    {"query": query, "start": cursor, "end": chunk_end, "step": step},
+                )
             for key, points in parse_matrix(data).items():
                 result.setdefault(key, []).extend(points)
             cursor = chunk_end + step

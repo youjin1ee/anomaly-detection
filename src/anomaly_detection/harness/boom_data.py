@@ -23,7 +23,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import pyarrow as pa
 
 from .replay import RecordedSeries
 
@@ -51,6 +50,10 @@ def read_manifest(root: Path) -> list[dict[str, str]]:
 
 def read_target(path: Path) -> tuple[str, np.ndarray]:
     """Start timestamp text and the target as a (variates, points) float array."""
+    # The replay harness shares BoomMeta with synthetic benchmarks. Only file
+    # readers need the optional `boom` dependencies.
+    import pyarrow as pa
+
     with pa.memory_map(str(path)) as src:
         try:
             table = pa.ipc.open_stream(src).read_all()

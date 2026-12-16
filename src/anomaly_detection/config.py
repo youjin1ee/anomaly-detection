@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from pathlib import Path
@@ -20,12 +21,12 @@ def parse_duration(value: Any) -> float:
     if isinstance(value, bool):
         raise ValueError("duration must be a number or a string such as '5m'")
     if isinstance(value, int | float):
-        if value <= 0:
+        if value <= 0 or not math.isfinite(value):
             raise ValueError("duration must be positive")
         return float(value)
     if isinstance(value, str):
         match = _DURATION_RE.match(value.strip())
-        if match:
+        if match and int(match.group(1)) > 0:
             return float(int(match.group(1)) * _UNIT_SECONDS[match.group(2)])
     raise ValueError(f"invalid duration {value!r}; use seconds or forms like 30s, 5m, 6h, 7d")
 
@@ -152,12 +153,18 @@ class ToleranceConfig(_Strict):
 class DetectorConfig(_Strict):
     name: str
     query: str
+    # Optional query for the original observation time in Unix seconds. Use it
+    # with stores that timestamp a lookback value at the time of evaluation.
+    timestamp_query: str | None = Field(default=None, min_length=1)
+    max_sample_age: float | None = None
     interval: float | None = None
     direction: Literal["above", "below", "both"] = "both"
     # No model section: the ensemble chosen in docs/results/m7-final-select.md. A model section
     # with parameters but no kind keeps meaning seasonal.
     model: ModelConfig = Field(default_factory=lambda: ModelConfig(kind="ensemble"))
     warmup_samples: int | None = Field(default=None, ge=1)
+    # Apply a consecutive-sample check after the guards, for instant-query consumers.
+    confirm_samples: int = Field(default=1, strict=True, ge=1, le=60)
     # Absolute floor: when the expected value is below this, scores are suppressed
     # (low traffic protection). A drop from a large expected value to zero is still scored.
     min_expected: float = 0.0
@@ -174,7 +181,7 @@ class DetectorConfig(_Strict):
             raise ValueError("detector name may only contain letters, digits and _ . : -")
         return v
 
-    @field_validator("interval", "backfill", "stale_after", mode="before")
+    @field_validator("interval", "backfill", "stale_after", "max_sample_age", mode="before")
     @classmethod
     def _dur(cls, v: Any) -> float | None:
         return None if v is None else parse_duration(v)

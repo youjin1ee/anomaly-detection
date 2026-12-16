@@ -28,6 +28,8 @@ defaults:
 detectors:
   - name: request_rate_drop
     query: sum(rate(http_requests_total[5m]))   # aggregate: one model per returned series
+    timestamp_query: min(timestamp(http_requests_total))  # same label set as the sum
+    max_sample_age: 90s
     direction: below                    # above | below | both
     interval: 60s
     min_expected: 1                     # ignore downward moves when the expected value is below this
@@ -54,3 +56,13 @@ detectors:
     model:
       kind: static
       upper: 100
+
+  # Optional shadow comparison for a one-minute queue. Keep confirm_samples
+  # at 1 if another layer already requires consecutive observations.
+  # - name: queue_depth
+  #   query: max by (node) (queue_items)
+  #   timestamp_query: min by (node) (timestamp(queue_items))
+  #   interval: 60s
+  #   direction: above
+  #   confirm_samples: 2
+  #   model: {kind: ensemble, metric_kind: resource, sustained_shift: true}

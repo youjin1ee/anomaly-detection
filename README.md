@@ -154,16 +154,60 @@ Notes:
 - `interval` is also the spacing of model samples. Backfill uses the same step, so a long
   backfill at a short interval means many samples (10000 per request, chunked automatically).
   RCF costs a few milliseconds per sample and needs `sample_size` (default 1024) samples before it scores, so keep its backfill short or its interval longer.
+- `timestamp_query` optionally returns the source observation time in Unix seconds per matching
+  label set. PromQL can return an older observation with the current evaluation timestamp.
+  Set this query when the original sample time matters. Without it the detector can only check
+  the timestamp in the query response. This adds a second read to each evaluation and replay.
+- `max_sample_age` limits the age at evaluation (default one interval, capped at `stale_after`).
+  Missing, repeated, backwards, future and older timestamps are skipped in live and backfill
+  data. A gap over `stale_after` retires the model. Use an evaluation interval at least as
+  long as the source scrape interval.
+
+For an aggregate, keep the same labels in both queries. Taking the minimum here checks the
+oldest contributing series still returned by the store. Monitor missing targets separately.
+
+```yaml
+detectors:
+  - name: queue_depth
+    query: max by (service) (queue_items)
+    timestamp_query: min by (service) (timestamp(queue_items))
+    interval: 60s
+    max_sample_age: 90s
+    direction: above
+    confirm_samples: 2
+```
+
+`confirm_samples` defaults to 1. For instant-query consumers, set it to 2 or 3 to require
+consecutive detector observations before reporting a threshold crossing. This applies to
+both stages, including forced zero drops. At a one-minute cadence, 2 adds at least one
+minute of delay and misses isolated one-minute incidents. Keep 1 if alert rules already
+require persistence or an immediate response is essential.
+
+Confirmation takes the lowest guarded score and corresponding tier over the last N
+evaluations, or 0 until the window fills. A gap breaks the run. Repeated scrapes cannot
+confirm a sample. Value, expected value and timestamp always describe the newest observation.
+When confirmation is enabled, use the instant metrics below to inspect isolated spikes.
+
+The ensemble option `sustained_shift: true` can add a warning for a persistent median
+shift. It compares 9 recent observations with the 60 before them and uses seasonal
+residuals when the daily gate is on. It never raises a critical alert. Start in shadow
+mode and compare with the default on your own data. See the
+[injection benchmark and trade-offs](docs/results/sustained-shift.md).
 
 ## Output metrics
 
-On `/metrics`, per series (labels: `detector` plus the labels of the original series; an
-original label named `detector` is exported as `exported_detector`):
+On `/metrics`, each series has the `detector` name plus all original labels except
+`__name__`. Source labels named `detector` or `component` gain one `exported_` prefix.
+The same applies recursively to already-prefixed versions to avoid collisions.
+For instance, `exported_detector` becomes `exported_exported_detector`.
+Queries with duplicate identities after removing `__name__` fail closed.
 
 | metric | meaning |
 |---|---|
 | `anomaly_score` | 0 normal to 1 certainly anomalous |
+| `anomaly_instant_score`, `anomaly_instant_tier` | guarded score and ensemble tier before confirmation, only with `confirm_samples > 1` |
 | `anomaly_value` | the value that was scored |
+| `anomaly_sample_timestamp_seconds` | Unix seconds of the sample behind the score, using the source time when `timestamp_query` is configured |
 | `anomaly_expected` | expected value according to the model |
 | `anomaly_upper_band`, `anomaly_lower_band` | expected band (models that have one) |
 | `anomaly_tier` | `ensemble` model only: 0 none, 1 ai analysis stage (score 0.5 or more), 2 human stage (score 0.9 or more) |
@@ -180,6 +224,7 @@ Detector level (label `detector`):
 | `anomaly_detector_series_dropped` | series skipped in the last evaluation because of the limits |
 | `anomaly_detector_query_failures_total` | failed queries |
 | `anomaly_detector_query_empty_total` | queries that returned nothing |
+| `anomaly_detector_samples_rejected_total` | live samples rejected by timestamp checks |
 | `anomaly_detector_evaluations_total` | evaluations run |
 | `anomaly_detector_evaluation_lag_seconds` | scheduled time to completion |
 | `anomaly_detector_evaluation_duration_seconds` | duration of the last evaluation |
@@ -190,6 +235,32 @@ Process metrics from `prometheus_client` are included. `/healthz` is 200 while a
 threads are alive. `/readyz` is 200 once every detector finished its startup backfill.
 
 ## Alerting
+
+The sidecar only exports metrics. A failed query clears readiness immediately. If a single
+series disappears or its sample is rejected, only that series loses its score and tier. If
+the evaluation loop stalls, the exporter drops a score after two intervals plus five seconds.
+The following optional filter retains the numeric tier (1 or 2) for fresh ensemble observations
+at a 60-second interval. Match all labels to keep each detector and series isolated. Adjust the
+125-second bound for other intervals. Repeated scrapes of one sample share its timestamp.
+
+```promql
+(anomaly_tier >= 1)
+  and (anomaly_detector_ready == 1)
+  and (time() - anomaly_sample_timestamp_seconds >= 0)
+  and (time() - anomaly_sample_timestamp_seconds <= 125)
+```
+
+Apply persistence to distinct observations before acting. These are detection stages and
+carry no permission to execute a remediation.
+
+An instant consumer can request
+`{__name__=~"anomaly_(tier|detector_ready|score|sample_timestamp_seconds)"}`
+at one evaluation time. Join on the detector and every remaining label, including any
+scrape labels. Map the original dimensions to a target explicitly. For example,
+`detector="queue_depth", node="node-a"` describes the queue on that node.
+Require readiness 1, a fresh timestamp and a complete set of four metrics for an
+ensemble decision. Treat missing data as unknown. Keep tier 2 escalation independent
+of tier 1 deduplication so an earlier warning cannot hide a new critical observation.
 
 Make the store scrape `:8080/metrics`, then alert on the score. For the default ensemble the
 score is 0.5 at the threshold of the first stage (1 alert per series per day on the calibration
@@ -257,6 +328,33 @@ without the low-traffic guards. The numbers of one such run are in
 uv run anomaly-detection-replay dumps/ --models fixed,seasonal,rcf --warmup-days 2 \
     --workers 4 --cache-dir .replay-cache --json alerts.json
 ```
+
+To score saved Prometheus range queries without a running metrics server, use the
+offline matrix replay. Save each `query_range` response in a separate JSON file.
+The full response, its `data` object or its `result` list are accepted. Match labels,
+step and evaluation ticks across the value and optional timestamp queries.
+
+```sh
+docker run --rm --network none --entrypoint python -v "$PWD/samples:/data:ro" anomaly-bench \
+  -m anomaly_detection.harness.matrix_eval /data/values.json --timestamps /data/times.json \
+  --step 60 --name queue_depth --direction above --metric-kind resource \
+  --confirm-samples 2 --sustained-shift --details > report.json
+```
+
+Build the image with `docker build -t anomaly-bench .`. Use the same detector name and
+labels for a paired comparison. Omit `--sustained-shift` to measure confirmation alone,
+then use `--confirm-samples 1` for the default ensemble. At 60 seconds this needs 7,201
+valid observations to return the first score. Use `--end` for the requested last tick
+in Unix seconds, especially if the final values are missing. Otherwise the most recent
+finite value across all series is the end. Without `--timestamps`, the grid time
+is the observation time and the replay cannot detect stale lookback values.
+
+The report gives accepted samples, resets, component states, points at each tier and
+the latest result. Missing data at the end yields `latest: null`. Labels and individual
+scores are omitted by default. Add `--include-labels` or `--details` for local analysis.
+Check `components.awsrcf-nab` before comparing a run with the full ensemble.
+Keep recorded metrics and reports private. Point counts measure alert activity.
+Measuring recall and false alarms also requires event labels.
 
 `anomaly-detection-boom` does the same replay on the [Datadog BOOM](https://huggingface.co/datasets/Datadog/BOOM)
 observability metrics (Apache-2.0), one univariate series per variate, and adds per resolution,

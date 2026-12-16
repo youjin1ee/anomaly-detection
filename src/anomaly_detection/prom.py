@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import ssl
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import httpx
@@ -30,13 +31,59 @@ def label_key(metric: dict[str, str]) -> LabelKey:
     return tuple(sorted((k, v) for k, v in metric.items() if k != "__name__"))
 
 
-def _to_float(raw: str) -> float | None:
+def _to_float(raw: object) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, int | float | str):
+        return None
     try:
         v = float(raw)
-    except (TypeError, ValueError):
+    except (OverflowError, ValueError):
         return None
     # NaN and Inf are "no value" for our purposes: feeding them to a model would poison it.
     return v if math.isfinite(v) else None
+
+
+def _items(data: dict, kind: str) -> Iterator[tuple[LabelKey, dict]]:
+    if not isinstance(data, dict) or data.get("resultType") != kind:
+        raise QueryError(f"expected a {kind} result")
+    if not isinstance(data.get("result"), list):
+        raise QueryError("missing query result")
+    seen = set()
+    for item in data["result"]:
+        metric = item.get("metric") if isinstance(item, dict) else None
+        if not isinstance(metric, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in metric.items()
+        ):
+            raise QueryError("malformed series labels")
+        key = label_key(metric)
+        if key in seen:
+            raise QueryError("ambiguous series labels after removing __name__")
+        seen.add(key)
+        yield key, item
+
+
+def _point(pair: object) -> tuple[float, float | None]:
+    if not isinstance(pair, list) or len(pair) != 2:
+        raise QueryError("expected a timestamp and a value")
+    ts = _to_float(pair[0])
+    if ts is None:
+        raise QueryError("invalid sample timestamp")
+    return ts, _to_float(pair[1])
+
+
+def parse_matrix(data: dict) -> dict[LabelKey, list[tuple[float, float]]]:
+    """Read a Prometheus matrix, shared by live queries and offline replays."""
+    result = {}
+    for key, item in _items(data, "matrix"):
+        if not isinstance(item.get("values"), list):
+            raise QueryError("missing range samples")
+        points = {}
+        for pair in item["values"]:
+            ts, value = _point(pair)
+            if ts in points:
+                raise QueryError("ambiguous values for one timestamp")
+            points[ts] = value
+        result[key] = sorted((ts, v) for ts, v in points.items() if v is not None)
+    return result
 
 
 def _build_verify(cfg: DatasourceConfig) -> ssl.SSLContext | bool:
@@ -85,19 +132,19 @@ class PromClient:
         if resp.status_code != 200 or not isinstance(body, dict) or body.get("status") != "success":
             detail = body.get("error") if isinstance(body, dict) else resp.text[:200]
             raise QueryError(f"HTTP {resp.status_code}: {detail}")
+        if not isinstance(body.get("data"), dict):
+            raise QueryError("missing query response data")
         return body["data"]
 
     def query_instant(self, query: str, ts: float) -> list[InstantSample]:
         """Instant query at ts. An empty list means the query matched nothing."""
         data = self._get("/query", {"query": query, "time": ts})
-        if data.get("resultType") != "vector":
-            raise QueryError(f"expected a vector result, got {data.get('resultType')}")
         out: list[InstantSample] = []
-        for item in data["result"]:
-            value = _to_float(item["value"][1])
+        for key, item in _items(data, "vector"):
+            ts, value = _point(item.get("value"))
             if value is None:
                 continue
-            out.append(InstantSample(label_key(item["metric"]), float(item["value"][0]), value))
+            out.append(InstantSample(key, ts, value))
         return out
 
     def query_range(
@@ -116,14 +163,8 @@ class PromClient:
                 "/query_range",
                 {"query": query, "start": cursor, "end": chunk_end, "step": step},
             )
-            if data.get("resultType") != "matrix":
-                raise QueryError(f"expected a matrix result, got {data.get('resultType')}")
-            for item in data["result"]:
-                points = result.setdefault(label_key(item["metric"]), [])
-                for ts, raw in item["values"]:
-                    value = _to_float(raw)
-                    if value is not None:
-                        points.append((float(ts), value))
+            for key, points in parse_matrix(data).items():
+                result.setdefault(key, []).extend(points)
             cursor = chunk_end + step
         for points in result.values():
             points.sort()

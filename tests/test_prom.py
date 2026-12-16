@@ -71,3 +71,32 @@ def test_query_range_is_chunked_and_merged(fake_prom):
     assert len(fake_prom.requests) == 10
     (points,) = out.values()
     assert [p[0] for p in points] == [i * 60.0 for i in range(100)]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"status": "success"},
+        {"status": "success", "data": {"resultType": "vector", "result": None}},
+        vector(({}, "invalid", "33")),
+        vector(({"__name__": "a"}, 1, "1"), ({"__name__": "b"}, 1, "2")),
+        vector(({"node": 42}, 1, "42")),
+        {"status": "success", "data": {"resultType": "vector", "result": [{}]}},
+    ],
+)
+def test_invalid_success_response_becomes_query_error(fake_prom, body):
+    fake_prom.handler = lambda p, q: (200, body)
+    with pytest.raises(QueryError):
+        client(fake_prom).query_instant("m", 1)
+
+
+def test_invalid_range_or_ambiguous_source_timestamp_becomes_query_error(fake_prom):
+    for points in [[(1, "1"), (1, "2")], [(1, "1"), ("inf", "2")]]:
+        fake_prom.handler = lambda p, q, vals=points: (200, matrix(({}, vals)))
+        with pytest.raises(QueryError):
+            client(fake_prom).query_range("m", 0, 10, 1)
+    invalid = matrix(({}, []))
+    invalid["data"]["result"][0]["values"] = [[1]]
+    fake_prom.handler = lambda p, q: (200, invalid)
+    with pytest.raises(QueryError):
+        client(fake_prom).query_range("m", 0, 10, 1)

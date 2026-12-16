@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from .config import Config, DetectorConfig
 from .models import create_model
 from .pipeline import SeriesPipeline
-from .prom import InstantSample, LabelKey, PromClient, QueryError
+from .prom import InstantSample, LabelKey, Matrix, PromClient, QueryError
 
 log = logging.getLogger(__name__)
 
@@ -171,15 +171,23 @@ class Runner:
                 return None
         return build_pipeline(st.cfg, key, st.interval)
 
+    def _paired(self, st: DetectorState, start: float, end: float) -> tuple[Matrix, Matrix]:
+        return self._client.query_pair(
+            st.cfg.query, st.cfg.timestamp_query or "", start, end, st.interval
+        )
+
     def _history(
         self, st: DetectorState, start: float, end: float
     ) -> dict[LabelKey, tuple[list[tuple[float, float]], float]]:
-        data = self._client.query_range(st.cfg.query, start, end, st.interval)
-        clocks = (
-            self._client.query_range(st.cfg.timestamp_query, start, end, st.interval)
-            if st.cfg.timestamp_query and data
-            else None
-        )
+        if st.cfg.pair_queries:
+            data, clocks = self._paired(st, start, end)
+        else:
+            data = self._client.query_range(st.cfg.query, start, end, st.interval)
+            clocks = (
+                self._client.query_range(st.cfg.timestamp_query, start, end, st.interval)
+                if st.cfg.timestamp_query and data
+                else None
+            )
         history = {}
         for key, points in data.items():
             times = dict(clocks.get(key, [])) if clocks is not None else None
@@ -237,25 +245,32 @@ class Runner:
             dropped,
         )
 
+    def _current_samples(self, st: DetectorState, ts: float) -> list[InstantSample]:
+        if st.cfg.pair_queries:
+            data, clocks = self._paired(st, ts, ts)
+            return [
+                InstantSample(key, dict(clocks.get(key, [])).get(tick, math.nan), value)
+                for key, points in data.items()
+                for tick, value in points
+            ]
+        samples = self._client.query_instant(st.cfg.query, ts)
+        if not samples or not st.cfg.timestamp_query:
+            return samples
+        times = {
+            (s.labels, s.timestamp): s.value
+            for s in self._client.query_instant(st.cfg.timestamp_query, ts)
+            if st.current(ts, s.timestamp)
+        }
+        return [
+            InstantSample(s.labels, times.get((s.labels, s.timestamp), math.nan), s.value)
+            for s in samples
+        ]
+
     def evaluate(self, st: DetectorState, ts: float) -> None:
         """One evaluation. A failed or empty query produces no values, never zeros."""
         started = time.monotonic()
         try:
-            samples = self._client.query_instant(st.cfg.query, ts)
-            if samples and st.cfg.timestamp_query:
-                times = {
-                    (s.labels, s.timestamp): s.value
-                    for s in self._client.query_instant(st.cfg.timestamp_query, ts)
-                    if st.current(ts, s.timestamp)
-                }
-                samples = [
-                    InstantSample(
-                        s.labels,
-                        times.get((s.labels, s.timestamp), math.nan),
-                        s.value,
-                    )
-                    for s in samples
-                ]
+            samples = self._current_samples(st, ts)
         except QueryError as exc:
             with st.lock:
                 st.fresh.clear()

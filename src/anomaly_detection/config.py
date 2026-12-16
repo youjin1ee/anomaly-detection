@@ -172,6 +172,8 @@ class DetectorConfig(_Strict):
     # Optional query for the original observation time in Unix seconds. Use it
     # with stores that timestamp a lookback value at the time of evaluation.
     timestamp_query: str | None = Field(default=None, min_length=1)
+    # One MCP request can carry both matrices when the endpoint supports label_replace.
+    pair_queries: bool = Field(default=False, strict=True)
     max_sample_age: float | None = None
     interval: float | None = None
     direction: Literal["above", "below", "both"] = "both"
@@ -239,6 +241,8 @@ class Config(_Strict):
                 step = self.interval_of(d)
                 if not 15 <= step <= 86400 or not step.is_integer():
                     raise ValueError("MCP interval must be 15 to 86400 whole seconds")
+        elif any(d.pair_queries for d in self.detectors):
+            raise ValueError("pair_queries requires MCP")
         names = [d.name for d in self.detectors]
         dup = {n for n in names if names.count(n) > 1}
         if dup:

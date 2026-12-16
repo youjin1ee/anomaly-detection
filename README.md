@@ -194,6 +194,44 @@ residuals when the daily gate is on. It never raises a critical alert. Start in 
 mode and compare with the default on your own data. See the
 [injection benchmark and trade-offs](docs/results/sustained-shift.md).
 
+### Read metrics over MCP
+
+The default source is the Prometheus HTTP API. For a stateless JSON-RPC endpoint that
+accepts a direct `tools/call` for `query_metrics`, see
+[the MCP configuration](examples/config.mcp.yaml). The endpoint must accept the arguments
+`query`, `start`, `end` and `step` as strings. Times are Unix seconds. The transport does
+not negotiate sessions or expose other tools. Use a read-only credential scoped to metrics.
+
+The response must be a matrix in `structuredContent`, a single JSON text block, or the
+result itself. Here is an example of the expected data.
+
+```json
+{
+  "result_type": "matrix",
+  "series_total": 1,
+  "step_sec": 60,
+  "series": [
+    {"metric": {"service": "example"}, "samples": 2, "points": [[120, 5], [180, 0]]}
+  ]
+}
+```
+
+Use the full HTTPS endpoint in `url` and leave `path_prefix` empty. The client reads a
+mounted bearer token on every call. The detector needs a `timestamp_query` with the same
+output labels as the value query. Choose a whole-second interval from 15 to 86400 seconds.
+
+Each request covers at most one day and 60 points per series. The client rejects clipped
+series lists, summaries with fewer points than advertised, mismatched queries, off-grid
+timestamps, unsuccessful calls, and replies over 2 MiB. An instant evaluation requests
+two times and selects only the requested endpoint. An absent point stays missing.
+Narrow the label selectors when a server limits the number of series.
+
+A shared client starts at most two tool calls per second across all detectors. A six-day
+history at one-minute intervals takes about 290 calls per detector, including the clock
+query. Allow at least 145 seconds per detector for startup, plus model fitting and
+server latency. Monitor `/readyz`, failures and the age of the exported sample. For
+larger workloads, consider a direct Prometheus-compatible source for the full history.
+
 ## Output metrics
 
 On `/metrics`, each series has the `detector` name plus all original labels except

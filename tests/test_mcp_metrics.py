@@ -228,3 +228,22 @@ def test_source_timestamp_is_checked_next_to_the_value():
     runner.evaluate(state, 120)
     assert not state.pipelines and not state.fresh
     assert state.samples_rejected == 1
+
+
+@pytest.mark.parametrize("where", ["outer", "data", "label"])
+def test_duplicate_json_fields_do_not_override_observation_identity(where):
+    def handler(request):
+        rpc = json.loads(request.content)
+        raw = json.dumps(data([[120, 5]]))
+        if where == "label":
+            raw = raw.replace('"service":', '"service": "other", "service":')
+        elif where == "data":
+            raw = raw.replace('"series_total":', '"series_total": 2, "series_total":')
+        body = {"content": [{"type": "text", "text": raw}]}
+        payload = json.dumps({"jsonrpc": "2.0", "id": rpc["id"], "result": body})
+        if where == "outer":
+            payload = payload.replace('"id":', '"id": 0, "id":')
+        return httpx.Response(200, content=payload)
+
+    with pytest.raises(QueryError):
+        source(handler).query_instant("depth", 120)

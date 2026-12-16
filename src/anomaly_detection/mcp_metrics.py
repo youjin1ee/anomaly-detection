@@ -20,6 +20,13 @@ class QueryError(Exception):
     """The data source could not answer. Missing observations must never count as zero."""
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise QueryError("duplicate field in metrics response")
+    return fields
+
+
 def _failed(body: dict) -> bool:
     return (
         bool(body.get("isError") or body.get("error") or body.get("errors"))
@@ -53,7 +60,7 @@ def _payload(body: Any, request_id: int) -> dict:
             or not isinstance(blocks[0].get("text"), str)
         ):
             raise QueryError("expected one JSON metrics block")
-        data = json.loads(blocks[0]["text"])
+        data = json.loads(blocks[0]["text"], object_pairs_hook=_unique_fields)
     if not isinstance(data, dict) or _failed(data):
         raise QueryError("malformed metrics payload")
     return data
@@ -157,7 +164,7 @@ class MetricsRpc:
                     if len(buf) + len(chunk) > MAX_BYTES:
                         raise QueryError("metrics response too large")
                     buf.extend(chunk)
-            data = _payload(json.loads(buf), request_id)
+            data = _payload(json.loads(buf, object_pairs_hook=_unique_fields), request_id)
             if data.get("query", expr) != expr:
                 raise QueryError("metrics query mismatch")
             return _matrix(data, a, b, stride, wanted)

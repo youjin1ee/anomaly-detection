@@ -13,6 +13,7 @@ from .config import DatasourceConfig
 from .mcp_metrics import MAX_POINTS, MetricsRpc, QueryError
 
 LabelKey = tuple[tuple[str, str], ...]
+Matrix = dict[LabelKey, list[tuple[float, float]]]
 
 
 @dataclass(frozen=True)
@@ -150,6 +151,31 @@ class PromClient:
                 continue
             out.append(InstantSample(key, ts, value))
         return out
+
+    def query_pair(
+        self, query: str, clock: str, start: float, end: float, step: float
+    ) -> tuple[Matrix, Matrix]:
+        """Return values and source times from the same MCP request per chunk."""
+        if self._rpc is None or not clock:
+            raise QueryError("paired queries need MCP and a source clock")
+        marker = "anomaly_sample_part"
+
+        def tag(expr: str, part: str) -> str:
+            # Append the previous label value so a conflicting series cannot
+            # silently collapse onto another one when adding/removing the tag.
+            return f'label_replace(({expr}), "{marker}", "{part}$1", "{marker}", "(.*)")'
+
+        expr = tag(query, "value") + " or " + tag(clock, "timestamp")
+        values: Matrix = {}
+        clocks: Matrix = {}
+        for labels, points in self.query_range(expr, start, end, step).items():
+            fields = dict(labels)
+            part = fields.pop(marker, None)
+            if part not in ("value", "timestamp"):
+                raise QueryError("missing or conflicting paired query label")
+            target = values if part == "value" else clocks
+            target[label_key(fields)] = points
+        return values, clocks
 
     def query_range(
         self, query: str, start: float, end: float, step: float

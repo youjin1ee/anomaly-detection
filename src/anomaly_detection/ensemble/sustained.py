@@ -27,7 +27,8 @@ class SustainedShift:
     Each residual uses its own causal reference, including on seasonal data.
     """
 
-    def __init__(self):
+    def __init__(self, min_delta: float = 0):
+        self._min_delta = min_delta
         self._window: deque[float] = deque(maxlen=REFERENCE + RECENT)
         self._cal: list[float] | None = []
         self.limit = math.inf
@@ -38,9 +39,9 @@ class SustainedShift:
 
     def fit(self, min_cal: int) -> None:
         if self._cal is not None and len(self._cal) >= min_cal:
-            self.limit = float(np.quantile(self._cal, 0.9995))
+            self.limit = max(self._min_delta, float(np.quantile(self._cal, 0.9995)))
         if self._support >= min_cal:
-            self._run_limit = self._peak
+            self._run_limit = max(self._min_delta, self._peak)
         self._cal = None
 
     def update(self, value: float, gap: bool, calibrating: bool, offset: float = 0) -> float | None:
@@ -68,6 +69,9 @@ class SustainedShift:
                 self._support += 1
             if calibrating:
                 self._cal.append(abs(shift))
+            return None
+        # A nearly recovered sample cannot inherit a shift from its predecessors.
+        if abs(current) <= self._min_delta:
             return None
         if floor > self._run_limit:
             return reference + offset

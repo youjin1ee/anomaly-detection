@@ -196,3 +196,44 @@ def test_persistent_check_requires_more_separation_than_during_calibration():
     assert all(detector.update(109, False, False) is None for _ in range(15))
     assert all(detector.update(110, False, False) is None for _ in range(11))
     assert detector.update(110, False, False) == 100
+
+
+def test_absolute_band_is_specific_to_sustained_warnings():
+    default = constant_pipe(budget_ai=10, budget_human=10)
+    custom = constant_pipe(sustained_min_delta=1, budget_ai=10, budget_human=10)
+    changes = [101] * 11 + [103] + [100] * 9 + [102] * 9 + [100, 180]
+    regular = [default.update(i * 60, v).tier for i, v in enumerate(changes, 230)]
+    tiers = [custom.update(i * 60, v).tier for i, v in enumerate(changes, 230)]
+    assert regular == [0] * (len(changes) - 1) + [2]
+    assert tiers == [0] * 25 + [1] * 5 + [0, 2]
+
+
+@pytest.mark.parametrize("delta", [False, True, None, "1", 0, -1, math.nan, math.inf, 10**500])
+def test_absolute_threshold_must_be_explicitly_enabled_and_finite(delta):
+    with pytest.raises(ValueError, match="sustained_min_delta"):
+        constant_pipe(sustained_min_delta=delta)
+
+
+def test_absolute_threshold_needs_shift_and_preserves_external_guards():
+    with pytest.raises(ValueError, match="sustained_shift"):
+        constant_pipe(sustained_shift=False, sustained_min_delta=2)
+    latency = constant_pipe(metric_kind="latency", sustained_min_delta=1)
+    sparse = constant_pipe(metric_kind="request", per_minute=0.01, sustained_min_delta=1)
+    for t in range(230, 250):
+        assert latency.update(t * 60, 97).tier == 0
+        assert sparse.update(t * 60, 103).tier == 0
+    pipe = SeriesPipeline(constant_pipe(sustained_min_delta=1)._model, tolerance_amount=3)
+    assert all(pipe.update(t * 60, 102).tier == 0 for t in range(230, 250))
+
+
+def test_absolute_band_still_requires_persistence_in_both_windows():
+    detector = SustainedShift(min_delta=2)
+    for i in range(1000):
+        detector.update(130 if i % 90 < 6 else 100, False, True)
+    detector.fit(min_cal=100)
+    for _ in range(70):
+        detector.update(100, False, False)
+    assert all(detector.update(102, False, False) is None for _ in range(14))
+    assert all(detector.update(103, False, False) is None for _ in range(11))
+    assert detector.update(103, False, False) == 100
+    assert detector.update(101, False, False) is None

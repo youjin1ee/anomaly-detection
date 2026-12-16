@@ -58,3 +58,22 @@ def test_cli_reports_scores_without_printing_input_labels(tmp_path, monkeypatch,
     assert series["scores"][0]["tier"] == 0
     assert series["latest"]["sample_timestamp_seconds"] == 241 * 1800
     assert series["samples_to_first_score"] == 0
+
+
+def test_cli_replays_the_same_absolute_shift_guard(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "capacity.json"
+    values = [(i * 1800, str(64000 if i < 240 else 64512)) for i in range(250)]
+    path.write_text(json.dumps(matrix(({}, values))))
+    base = ["matrix_eval", str(path), "--step", "1800", "--confirm-samples", "2", "--details"]
+    for flags in (
+        ["--sustained-min-delta", "2"],
+        ["--sustained-shift", "--sustained-min-delta", "nan"],
+    ):
+        monkeypatch.setattr(sys, "argv", base + flags)
+        with pytest.raises(SystemExit, match="2"):
+            main()
+    for args, last in [([], 0), (["--sustained-min-delta", "256"], 1)]:
+        monkeypatch.setattr(sys, "argv", [*base, "--sustained-shift", *args])
+        main()
+        (series,) = json.loads(capsys.readouterr().out)["series"]
+        assert [p["tier"] for p in series["scores"]] == [0] * 5 + [last] * 5

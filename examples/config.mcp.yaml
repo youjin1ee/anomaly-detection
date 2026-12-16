@@ -17,6 +17,8 @@ detectors:
   - name: queue_depth
     query: max by (service) (queue_items{service="example"})
     timestamp_query: min by (service) (timestamp(queue_items{service="example"}))
+    # Enable only if both matrices fit in one reply and label_replace is supported.
+    pair_queries: false
     direction: above
     confirm_samples: 2
     model:

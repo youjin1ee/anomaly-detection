@@ -233,16 +233,31 @@ mounted bearer token on every call. The detector needs a `timestamp_query` with 
 output labels as the value query. Choose a whole-second interval from 15 to 86400 seconds.
 
 Each request covers at most one day and 60 points per series. The client rejects clipped
-series lists, summaries with fewer points than advertised, mismatched queries, off-grid
-timestamps, unsuccessful calls, and replies over 2 MiB. An instant evaluation requests
+series lists, summaries with fewer points than advertised, mismatched queries, duplicate
+JSON fields, off-grid timestamps, unsuccessful calls, and replies over 2 MiB. An instant evaluation requests
 two times and selects only the requested endpoint. An absent point stays missing.
 Narrow the label selectors when a server limits the number of series.
 
-A shared client starts at most two tool calls per second across all detectors. A six-day
-history at one-minute intervals takes about 290 calls per detector, including the clock
-query. Allow at least 145 seconds per detector for startup, plus model fitting and
-server latency. Monitor `/readyz`, failures and the age of the exported sample. For
-larger workloads, consider a direct Prometheus-compatible source for the full history.
+A shared client starts at most two tool calls per second across all detectors. Monitor
+`/readyz`, failures and the age of the exported sample while the model warms up.
+
+#### Read values and sample times together
+
+Set `pair_queries: true` on an individual MCP detector to request both matrices in one
+call per chunk and one call per live evaluation. The endpoint must support PromQL
+`label_replace` and `or` on instant vectors. Use this option for queries that return
+few enough series to fit both results in one reply. The client joins each point to
+its clock by labels and evaluation time. A missing clock excludes that point.
+
+| Six days at 60 s, 60 points per series per call | Default | Paired |
+|---|---:|---:|
+| Calls per detector with complete history | 290 | 145 |
+| Series per reply for ten matching targets | 10 | 20 |
+
+Keep the default separate requests if the combined reply exceeds the server limit
+or either input uses the reserved label `anomaly_sample_part`. The client rejects
+a reported truncation or conflicting label and never retries the two halves separately.
+A failed history read follows the usual backoff policy.
 
 ## Output metrics
 

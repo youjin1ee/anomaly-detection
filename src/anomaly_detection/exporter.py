@@ -78,6 +78,10 @@ class DetectorCollector:
                 "Ensemble member state: 1 takes part in the score, 0 off (for example no JVM "
                 "for awsrcf-nab, or seasonal on a series without a daily cycle)",
             ),
+            "anomaly_detector_training_samples_remaining": GaugeMetricFamily(
+                "anomaly_detector_training_samples_remaining",
+                "Observations still needed for model training. Zero does not imply a fresh score.",
+            ),
             "anomaly_detector_ready": GaugeMetricFamily(
                 "anomaly_detector_ready",
                 "1 when the series is scored, 0 while warming up or without a fresh value",
@@ -168,11 +172,20 @@ class DetectorCollector:
         fresh_for = 2 * st.interval + 5
         with st.lock:
             items = [
-                (k, p.last_result if k in st.fresh else None, st.last_seen[k], p.components())
+                (
+                    k,
+                    p.last_result if k in st.fresh else None,
+                    st.last_seen[k],
+                    p.components(),
+                    p.training_samples_remaining,
+                )
                 for k, p in st.pipelines.items()
             ]
-        for key, result, last_ts, comps in items:
+        for key, result, last_ts, comps, remaining in items:
             names, values = _labels(st.cfg.name, key)
+            if remaining is not None:
+                metric = "anomaly_detector_training_samples_remaining"
+                fam[metric].add_sample(metric, dict(zip(names, values, strict=True)), remaining)
             for comp, on in comps.items():  # also while warming up: a missing JVM shows at once
                 fam["anomaly_component_active"].add_sample(
                     "anomaly_component_active",

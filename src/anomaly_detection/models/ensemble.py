@@ -235,6 +235,11 @@ class EnsembleModel:
             if f:
                 f()
 
+    @property
+    def training_samples_remaining(self) -> int:
+        """Observations still needed for warm-up and calibration, before scoring starts."""
+        return max(0, self.warmup + self.cal - self._n)
+
     def components(self) -> dict[str, int]:
         """1 for a member that takes part in the score, else 0 (down, left out for too few
         calibration scores, or the seasonal member of a series that is not periodic). The

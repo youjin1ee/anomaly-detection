@@ -320,9 +320,16 @@ Queries with duplicate identities after removing `__name__` fail closed.
 | `anomaly_upper_band`, `anomaly_lower_band` | expected band (models that have one) |
 | `anomaly_tier` | `ensemble` model only: 0 none, 1 ai analysis stage (score 0.5 or more), 2 human stage (score 0.9 or more) |
 | `anomaly_component_active` | `ensemble` model only, label `component`: 1 when the member takes part in the score, 0 when it is off (no JVM for `awsrcf-nab`, too few calibration scores, `seasonal` on a series without a daily cycle) |
+| `anomaly_detector_training_samples_remaining` | accepted observations still needed for ensemble warm-up and calibration, per series. Models without this information omit the metric |
 | `anomaly_detector_ready` | 1 when the series is scored, 0 while warming up or without a fresh value |
 
-While a series is warming up, only `anomaly_detector_ready 0` and the component state are exported: no score, no zeros. The ensemble gives an expected value but no band, so `anomaly_upper_band` and `anomaly_lower_band` are absent for it; alert on `anomaly_tier` or on `anomaly_score` (0.5 is the first stage, 0.9 the second).
+To find series still training, query `anomaly_detector_training_samples_remaining > 0`.
+At a one-minute interval the default ensemble trains on 7,200 observations. Gaps in the input can
+extend this period. The last calibration point brings the count to zero. The next valid point can
+produce a score. Check `anomaly_detector_ready` and the observation timestamp before acting.
+During training or when observations are missing, the detector omits the score.
+
+The ensemble gives an expected value but no band, so `anomaly_upper_band` and `anomaly_lower_band` are absent for it; alert on `anomaly_tier` or on `anomaly_score` (0.5 is the first stage, 0.9 the second).
 
 Detector level (label `detector`):
 

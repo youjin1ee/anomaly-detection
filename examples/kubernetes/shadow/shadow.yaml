@@ -1,10 +1,10 @@
-# Shadow run: the detector reads an existing metrics store, a small VictoriaMetrics single
-# node in the same namespace scrapes the detector and keeps the scores for 30 days.
+# Shadow run: query the existing metrics store read-only. A separate Prometheus
+# scrapes the detector in this namespace and stores its scores for 30 days.
 # Nothing is wired to alerting. Compare the stored anomaly_tier with your existing alerts later.
 #
 # Placeholders to replace before applying:
 #   <registry>/anomaly-detection:<tag>   detector image (linux/amd64 on amd64 nodes)
-#   <metrics-namespace>, <vmselect-service>   read-only query endpoint of the existing store
+#   <metrics-namespace>, <prometheus-service>   read-only query endpoint of the existing store
 #   <storage-class>                      a class that can serve a small RWO volume
 #
 # The real query list goes only into the ConfigMap that you apply, never into git.
@@ -21,8 +21,7 @@ metadata:
 data:
   config.yaml: |
     datasource:
-      url: http://<vmselect-service>.<metrics-namespace>.svc:8481
-      path_prefix: /select/0/prometheus
+      url: http://<prometheus-service>.<metrics-namespace>.svc:9090
       timeout: 60
     defaults:
       interval: 60s
@@ -53,10 +52,14 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: vm-scrape
+  name: prometheus-scrape
   namespace: anomaly-shadow
 data:
-  scrape.yml: |
+  prometheus.yml: |
+    storage:
+      tsdb:
+        retention:
+          time: 30d
     scrape_configs:
       - job_name: anomaly-detection
         scrape_interval: 60s
@@ -66,7 +69,7 @@ data:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: vm-data
+  name: prometheus-data
   namespace: anomaly-shadow
 spec:
   accessModes: [ReadWriteOnce]
@@ -77,52 +80,56 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: vm-single
+  name: prometheus-scores
   namespace: anomaly-shadow
-  labels: {app: vm-single}
+  labels: {app: prometheus-scores}
 spec:
   replicas: 1
   strategy: {type: Recreate}   # one RWO volume
   selector:
-    matchLabels: {app: vm-single}
+    matchLabels: {app: prometheus-scores}
   template:
     metadata:
-      labels: {app: vm-single}
+      labels: {app: prometheus-scores}
     spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 65534}
       containers:
-        - name: vm
-          image: victoriametrics/victoria-metrics:v1.153.0
+        - name: prometheus
+          image: prom/prometheus:v3.15.1
           args:
-            - -retentionPeriod=30d
-            - -storageDataPath=/data
-            - -promscrape.config=/etc/vm/scrape.yml
-            - -httpListenAddr=:8428
-          ports: [{name: http, containerPort: 8428}]
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+          ports: [{name: http, containerPort: 9090}]
           readinessProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /-/ready, port: http}
           volumeMounts:
-            - {name: data, mountPath: /data}
-            - {name: scrape, mountPath: /etc/vm, readOnly: true}
+            - {name: data, mountPath: /prometheus}
+            - {name: scrape, mountPath: /etc/prometheus, readOnly: true}
           resources:
             requests: {cpu: 100m, memory: 256Mi}
             limits: {memory: 512Mi}
           securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
       volumes:
         - name: data
-          persistentVolumeClaim: {claimName: vm-data}
+          persistentVolumeClaim: {claimName: prometheus-data}
         - name: scrape
-          configMap: {name: vm-scrape}
+          configMap: {name: prometheus-scrape}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: vm-single
+  name: prometheus-scores
   namespace: anomaly-shadow
 spec:
-  selector: {app: vm-single}
-  ports: [{name: http, port: 8428, targetPort: http}]
+  selector: {app: prometheus-scores}
+  ports: [{name: http, port: 9090, targetPort: http}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -138,6 +145,7 @@ spec:
     metadata:
       labels: {app: anomaly-detection}
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: anomaly-detection
           image: <registry>/anomaly-detection:<tag>

@@ -1,9 +1,10 @@
 # Complete example. Every key except datasource.url and detectors is optional.
 datasource:
-  url: https://metrics.example.org:8481
-  path_prefix: /select/0/prometheus    # tenant path, for example VictoriaMetrics cluster
-  headers:
-    X-Scope-OrgID: tenant-a            # for example Mimir or Cortex
+  url: https://prometheus.example.org
+  # Optional settings for compatible query endpoints:
+  # path_prefix: /select/0/prometheus   # VictoriaMetrics tenant
+  # headers:
+  #   X-Scope-OrgID: tenant-a           # Mimir or Cortex
   auth:
     type: bearer                       # none | bearer | basic
     token: ${METRICS_TOKEN}            # ${VAR} is expanded in this section only

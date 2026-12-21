@@ -13,11 +13,18 @@
   - 기존 메트릭 저장소의 쿼리 엔드포인트만 읽음. 기존 저장소와 수집기 설정은 건드리지 않음
   - 기본 앙상블(awsrcf-nab, subpca, fixed, seasonal). 백필 7일
   - 요청 CPU 0.5, 메모리 요청 768Mi, 한도 1536Mi. GPU 사용 없음
-- VictoriaMetrics single 1개(PVC 5Gi, 보존 30일)
-  - 사이드카의 `/metrics`를 60초마다 긁어 저장
+- 점수 전용 Prometheus 1개(PVC 5Gi, 보관 기간 30일)
+  - `anomaly-detection:8080/metrics`에서 60초마다 점수와 학습 상태를 수집
   - 요청 CPU 0.1, 메모리 요청 256Mi, 한도 512Mi
 - 매니페스트: [`examples/kubernetes/shadow/shadow.yaml`](../examples/kubernetes/shadow/shadow.yaml)
 - 탐지 쿼리 원문은 레포에 두지 않음. 예시 쿼리 3개만 들어 있고, 실제 목록은 적용 시 ConfigMap `anomaly-detection-config`를 교체
+
+## 기존 설치에서 전환
+
+원본 메트릭은 기존 저장소에서 계속 읽는다. 점수는 `prometheus-data`라는 새 PVC에 쌓인다.
+`vm-data`는 기존 저장소에 그대로 둔다. 과거 점수를 조회할 때는 해당 저장소를 사용한다.
+새 점수와 원본 시각을 확인한 뒤 조회 주소를 `http://prometheus-scores:9090`으로 바꾼다.
+배포 후에도 이전 수집기는 계속 돌아간다. 모든 조회처가 새 주소로 전환됐는지 확인한 뒤 이전 수집기를 중지한다.
 
 ## 배포
 
@@ -32,7 +39,7 @@
   - 빌드한 머신이 레지스트리 이름을 못 풀거나 sudo가 없으면 skopeo 컨테이너로 올림. `--add-host <registry-host>:<ip>`, CA 디렉터리와 위 `<tar>`를 읽기 전용으로 마운트
   - 로봇 토큰은 stdin으로만 넘김(`skopeo login --password-stdin`). 명령줄과 파일에 남기지 않음
   - `skopeo copy docker-archive:<tar> docker://<registry>/anomaly-detection:<tag>` 뒤 `skopeo inspect`로 아키텍처 확인
-- `shadow.yaml`의 자리표시자(`<registry>`, `<tag>`, `<vmselect-service>`, `<metrics-namespace>`, `<storage-class>`)를 채움
+- `shadow.yaml`의 자리표시자(`<registry>`, `<tag>`, `<prometheus-service>`, `<metrics-namespace>`, `<storage-class>`)를 채움
   - 비공개 프로젝트면 사이드카 파드 스펙에 `imagePullSecrets`를 추가
   - 스토리지 클래스는 PV 회수 정책을 보고 고름. Retain이면 철수 때 PV를 따로 지워야 함
 - 네임스페이스와 pull secret
@@ -54,7 +61,11 @@
   - `anomaly_score`, `anomaly_tier`
   - `anomaly_component_active`가 `awsrcf-nab` 포함 4개에서 1. `seasonal`은 일 주기가 약한 계열에서 0일 수 있음
   - `anomaly_detector_query_failures_total`이 늘지 않음
-- VictoriaMetrics single: 같은 `anomaly_score`가 조회되고 PVC에 쌓임
+- `kubectl -n anomaly-shadow port-forward service/prometheus-scores 9090:9090`으로 접속해 Prometheus에서 다음 표현식을 확인
+  - `up{job="anomaly-detection"}`이 1이면 수집 성공
+  - `anomaly_detector_training_samples_remaining > 0`으로 계열별로 학습에 더 필요한 표본 수 확인
+  - `anomaly_detector_ready == 1`인 계열의 `anomaly_score`와 `anomaly_sample_timestamp_seconds`를 감지기 출력과 비교
+  - 점수가 없으면 원본 시각, 남은 학습 표본 수와 조회 실패 여부를 확인. 학습 직후에는 다음 표본이 들어와야 점수가 생김
 - 점수 시작 시각: 백필이 끝나 `anomaly_detector_ready`가 1이 되는 시각. 계열 단위로 5일치 이력이 있어야 점수가 나옴
 - 부하: 사이드카 CPU와 메모리, 조회 대상 저장소에 주는 쿼리 수(탐지기 수 곱하기 분당 1회)와 주기를 첫 1시간 기록. 부하가 크면 `defaults.interval`을 늘림
 
@@ -65,7 +76,7 @@
 - 스토리지 클래스의 회수 정책이 Retain이면 PV가 남음. PV를 따로 확인해 삭제
 - 다른 네임스페이스에 만든 것이 없으므로 그 밖의 정리는 없음
 
-## 첫 배포 실측 (2026-11-30, 테스트 클러스터)
+## 첫 배포 실측 (2026-11-30, VictoriaMetrics를 쓰던 테스트 클러스터)
 
 - 탐지기 34개, 계열 85개. 파드 시작에서 Ready까지 약 6분(7일 백필 포함). 첫 점수는 Ready 직후 저장됨
 - 구성 요소: `awsrcf-nab`, `subpca`, `fixed`는 전 계열에서 1. `seasonal`은 85개 계열에서 모두 0(일 주기 약함)

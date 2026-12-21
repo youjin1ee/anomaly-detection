@@ -82,6 +82,7 @@ def test_backfill_then_evaluate_exports_series(fake_prom, monkeypatch):
     assert s["anomaly_detector_ready"][0].value == 1.0
     assert s["anomaly_detector_managed_series"][0].value == 1.0
     assert s["anomaly_detector_backfill_complete"][0].value == 1.0
+    assert "anomaly_detector_training_samples_remaining" not in s  # no fixed training horizon
 
 
 def test_ensemble_component_state_is_exported(fake_prom, monkeypatch):
@@ -472,3 +473,46 @@ def test_reserved_source_labels_remain_distinct_on_every_metric():
         "exported_exported_component": "d",
         "node": "e",
     }
+
+
+def test_remaining_training_samples_are_per_series_and_not_a_score(fake_prom):
+    end, vals = history()
+    full, short = {"gpu": "a"}, {"gpu": "b"}
+    fake_prom.handler = lambda p, q: (200, matrix((full, vals), (short, vals[-2879:])))
+    _, runner = build(
+        fake_prom,
+        model={
+            "kind": "ensemble",
+            "members": ["fixed"],
+            "seasonal_gate": None,
+            "warmup": 1440,
+            "cal": 1440,
+        },
+    )
+    state = runner.states[0]
+    runner.backfill(state, end)
+    metric = "anomaly_detector_training_samples_remaining"
+
+    def remaining(tick):
+        return {s.labels["gpu"]: s.value for s in read_export(runner, tick)[metric]}
+
+    assert remaining(end) == {"a": 0, "b": 1}
+    assert [s.labels["gpu"] for s in read_export(runner, end)["anomaly_score"]] == ["a"]
+    # No sample and a repeated timestamp cannot advance training.
+    fake_prom.handler = lambda p, q: (200, vector((short, end, "100")))
+    runner.evaluate(state, end + STEP)
+    assert remaining(end + STEP) == {"a": 0, "b": 1}
+    for offset in (2, 3):
+        tick = end + offset * STEP
+        fake_prom.handler = lambda p, q, t=tick: (200, vector((short, t, "100")))
+        runner.evaluate(state, tick)
+        assert remaining(tick) == {"a": 0, "b": 0}
+        exported = read_export(runner, tick)
+        # The last calibration sample finishes training. Scoring starts on the next point.
+        if offset == 2:
+            assert "anomaly_score" not in exported
+        else:
+            assert [s.labels["gpu"] for s in exported["anomaly_score"]] == ["b"]
+    fake_prom.handler = lambda p, q: (200, vector())
+    runner.evaluate(state, end + 40 * STEP)
+    assert metric not in read_export(runner, end + 40 * STEP)

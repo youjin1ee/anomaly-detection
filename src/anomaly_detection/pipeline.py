@@ -74,6 +74,11 @@ class SeriesPipeline:
         self.last_timestamp = float("-inf")
         self.last_result: Result | None = None
 
+    @property
+    def training_samples_remaining(self) -> int | None:
+        """Models without a known training horizon omit this estimate."""
+        return getattr(self._model, "training_samples_remaining", None)
+
     def components(self) -> dict[str, int]:
         """Which parts of a composite model take part in the score (empty for single models)."""
         f = getattr(self._model, "components", None)

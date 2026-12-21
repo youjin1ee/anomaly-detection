@@ -1,10 +1,6 @@
-# Detector as a sidecar of a Prometheus-compatible store. Both containers share the pod
-# network, so the detector reads the store on localhost and the store scrapes the detector
-# on localhost:8080. The same container works as a standalone Deployment: point
-# datasource.url at the store's Service instead of localhost.
-#
-# Replace the store image and arguments with whatever you run (Prometheus, VictoriaMetrics
-# single node, vmselect, Thanos Query, Mimir query-frontend, ...).
+# Point datasource.url at an existing store with application history. The small
+# Prometheus in this pod only stores detector scores. Query it on 127.0.0.1:9090.
+# Use the shadow example for durable history across pod replacements.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,13 +8,7 @@ metadata:
 data:
   config.yaml: |
     datasource:
-      url: http://localhost:9090
-      # path_prefix: /select/0/prometheus   # VictoriaMetrics cluster tenant path
-      # headers:
-      #   X-Scope-OrgID: tenant-a           # Mimir or Cortex tenant
-      # auth:
-      #   type: bearer
-      #   token_file: /var/run/secrets/store/token
+      url: http://prometheus.monitoring.svc:9090
     defaults:
       interval: 60s
       backfill: 14d
@@ -30,6 +20,16 @@ data:
         direction: below
         min_expected: 1
         # no model section: the default ensemble, which needs 5 days of history (defaults.backfill)
+  prometheus.yml: |
+    storage:
+      tsdb:
+        retention:
+          time: 1d
+    scrape_configs:
+      - job_name: anomaly-detection
+        scrape_interval: 15s
+        static_configs:
+          - targets: ["127.0.0.1:8080"]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -43,21 +43,36 @@ spec:
   template:
     metadata:
       labels: {app: metrics-store}
-      annotations:
-        # Prometheus scrape annotations are one option. The store must scrape port 8080 of
-        # this pod with its own scrape config (see the scrape_config below).
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "8080"
     spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 65534}
       containers:
-        - name: store
+        - name: prometheus
           image: prom/prometheus:v3.15.1
-          ports: [{name: http, containerPort: 9090}]
+          args:
+            - --web.listen-address=127.0.0.1:9090
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+          volumeMounts:
+            - {name: scrape, mountPath: /etc/prometheus, readOnly: true}
+            - {name: scores, mountPath: /prometheus}
+          readinessProbe:
+            exec:
+              command: ["promtool", "check", "ready", "--url=http://127.0.0.1:9090"]
+            periodSeconds: 15
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
         - name: anomaly-detection
           image: anomaly-detection:0.1.0
           args: ["run", "--config", "/etc/anomaly-detection/config.yaml"]
           ports: [{name: metrics, containerPort: 8080}]
           volumeMounts:
+            - {name: tmp, mountPath: /tmp}
             - {name: config, mountPath: /etc/anomaly-detection, readOnly: true}
           startupProbe:
             httpGet: {path: /readyz, port: metrics}
@@ -80,10 +95,14 @@ spec:
             capabilities: {drop: [ALL]}
       volumes:
         - name: config
-          configMap: {name: anomaly-detection-config}
-# The store has to scrape the detector to make anomaly_score queryable by alert rules:
-#
-#   scrape_configs:
-#     - job_name: anomaly-detection
-#       static_configs:
-#         - targets: ["localhost:8080"]
+          configMap:
+            name: anomaly-detection-config
+            items: [{key: config.yaml, path: config.yaml}]
+        - name: scrape
+          configMap:
+            name: anomaly-detection-config
+            items: [{key: prometheus.yml, path: prometheus.yml}]
+        - name: scores
+          emptyDir: {sizeLimit: 1Gi}
+        - name: tmp
+          emptyDir: {}

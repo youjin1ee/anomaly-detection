@@ -73,17 +73,31 @@ only has to implement `update(timestamp, value) -> ModelOutput | None`.
 
 ## Quick start
 
-Docker compose, with a synthetic metric generator and 21 days of seeded history in
-VictoriaMetrics (add `--profile prometheus` for a Prometheus variant):
+Docker Compose runs a generator, one Prometheus and one detector. The first start seeds
+21 days of synthetic history. Prometheus scrapes both input and scores every 15 seconds.
 
 ```sh
 cd examples/compose
-docker compose up --build
-curl -s localhost:8080/metrics | grep '^anomaly_score'
-
-# silently break the generator for 15 minutes, then look at the scores again
+docker compose up -d --build
+# Wait for four ready series, then inject a 15-minute failure.
+curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_detector_ready'
 curl -X POST 'localhost:9100/fault?kind=request_drop&seconds=900'
+# Check after the next evaluation and scrape.
+curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_score{detector="request_rate_drop"}'
 ```
+
+For an automated check, run `scripts/compose-smoke.sh` from the repository root with
+Docker Compose and Python 3. It uses a disposable project on random loopback ports.
+The interactive demo uses loopback ports 9100 (generator), 9090 (Prometheus) and 8080
+(detector). Stop the old demo before upgrading. The new stack uses a fresh volume and
+does not migrate or remove existing history.
+
+Only the empty, offline demo store gets a recent seed. The detector forgets a series
+after a 30-minute gap. A long interruption can therefore require another training period.
+Use a fresh Compose project to start a new demo, for example
+`docker compose -p another-demo up -d --build` after stopping the old one.
+Never import overlapping blocks into a live store. See the
+[Prometheus backfill guidance](https://prometheus.io/docs/prometheus/latest/storage/#backfilling-from-openmetrics-format).
 
 From a checkout, against your own store:
 
@@ -102,7 +116,12 @@ docker buildx build --platform linux/amd64,linux/arm64 -t anomaly-detection .
 docker run --rm -v $PWD/my-config.yaml:/etc/anomaly-detection/config.yaml:ro -p 8080:8080 anomaly-detection
 ```
 
-As a sidecar in Kubernetes: [`examples/kubernetes/sidecar.yaml`](examples/kubernetes/sidecar.yaml).
+In Kubernetes, set the input URL to your existing query service with application history.
+The [sidecar example](examples/kubernetes/sidecar.yaml) stores scores for one day in a pod-local
+Prometheus on `127.0.0.1:9090`. A pod replacement discards these scores.
+The [shadow deployment](examples/kubernetes/shadow/shadow.yaml) uses a dedicated
+`prometheus-scores:9090` Service and a new 5 GiB volume with 30-day retention. Neither example
+sends alerts.
 The same container also runs standalone; point `datasource.url` at the store's Service.
 
 ## Configuration
@@ -320,9 +339,16 @@ Queries with duplicate identities after removing `__name__` fail closed.
 | `anomaly_upper_band`, `anomaly_lower_band` | expected band (models that have one) |
 | `anomaly_tier` | `ensemble` model only: 0 none, 1 ai analysis stage (score 0.5 or more), 2 human stage (score 0.9 or more) |
 | `anomaly_component_active` | `ensemble` model only, label `component`: 1 when the member takes part in the score, 0 when it is off (no JVM for `awsrcf-nab`, too few calibration scores, `seasonal` on a series without a daily cycle) |
+| `anomaly_detector_training_samples_remaining` | accepted observations still needed for ensemble warm-up and calibration, per series. Models without this information omit the metric |
 | `anomaly_detector_ready` | 1 when the series is scored, 0 while warming up or without a fresh value |
 
-While a series is warming up, only `anomaly_detector_ready 0` and the component state are exported: no score, no zeros. The ensemble gives an expected value but no band, so `anomaly_upper_band` and `anomaly_lower_band` are absent for it; alert on `anomaly_tier` or on `anomaly_score` (0.5 is the first stage, 0.9 the second).
+To find series still training, query `anomaly_detector_training_samples_remaining > 0`.
+At a one-minute interval the default ensemble trains on 7,200 observations. Gaps in the input can
+extend this period. The last calibration point brings the count to zero. The next valid point can
+produce a score. Check `anomaly_detector_ready` and the observation timestamp before acting.
+During training or when observations are missing, the detector omits the score.
+
+The ensemble gives an expected value but no band, so `anomaly_upper_band` and `anomaly_lower_band` are absent for it; alert on `anomaly_tier` or on `anomaly_score` (0.5 is the first stage, 0.9 the second).
 
 Detector level (label `detector`):
 

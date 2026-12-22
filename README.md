@@ -85,6 +85,10 @@ More in the [setup guide](docs/setup.md#how-much-history-do-i-need).
 
 ## Benchmark
 
+**On NAB warning alerts, the default ensemble detects about as many labelled events as rrcf (63%
+against 64%) with about half the false alerts (0.16 against 0.31 per series per day).** Results on
+the other data sets and on critical alerts are mixed and are listed below.
+
 The default `ensemble` against single models on three public data sets, replayed one sample at a
 time. A warning alert is a score of 0.5 or more, a critical alert 0.9 or more. An alert here
 needs 3 consecutive samples.

@@ -322,8 +322,7 @@ in the window does not raise the thresholds.
 ### Two stages from one score
 
 The stage thresholds come from the same combined score and two budgets (setting, default 1 alert
-per unit per day for the stage that goes to the automatic analysis, 0.1 for the stage that pages
-a person). On the calibration window the held score (smallest of the last 3 values, the `for: 3`
+per unit per day for a warning alert, 0.1 for a critical alert). On the calibration window the held score (smallest of the last 3 values, the `for: 3`
 clause) is clustered like the alert merge rule. The peaks of the clusters get an exponential tail
 (peaks over threshold: the 10 highest peaks above the next one, mean excess as scale) and the
 threshold is the level at which `rate = budget`. With fewer than 3 peaks the scale is one
@@ -334,7 +333,8 @@ silent for that stage.
 The sidecar model `ensemble` (the default model, see the next section) streams the same steps (warm-up, calibration, scoring) and returns
 `score` (0.5 at the first threshold, 0.9 at the second, 1.0 for a forced alert) and `tier` (0, 1
 or 2), exported as `anomaly_tier`. A test keeps it equal to the array path. The alert rule
-stays outside: `anomaly_score >= 0.5` for 3 minutes is the first stage, `>= 0.9` the second. The
+stays outside: `anomaly_score >= 0.5` for 3 minutes is a warning alert, `>= 0.9` a critical
+alert. The
 backfill must cover warm-up and calibration (default 2 + 3 days) after every restart.
 
 ```yaml
@@ -361,7 +361,7 @@ A detector without a `model` section runs `kind: ensemble` with no parameters:
 | rule layer | on, `metric_kind: other` |
 | hold | off (no `hold` anywhere in the members) |
 | stages | budgets 1 and 0.1 alerts per series per day, `anomaly_tier` |
-| warm-up, calibration | 2 and 3 days. `defaults.backfill` is 7 days for such a detector (15 days for `seasonal`, 1 day for others) |
+| warm-up, calibration | 2 and 3 days. an unset `backfill` is 7 days for such a detector (15 days for `seasonal`, 1 day for others); an explicit `defaults.backfill` overrides these |
 
 Why this and not another: the selection in [m7-final-select](results/m7-final-select.md) ranked 21
 candidates with a pooled objective over 8 data sets and a leave-one-dataset-out check. The top

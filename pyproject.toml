@@ -3,6 +3,8 @@ name = "anomaly-detection"
 version = "0.1.0"
 description = "Generic anomaly detection sidecar for Prometheus-compatible metric stores"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=1.26",

@@ -1,0 +1,12 @@
+# Starter configuration. Replace the query with one of your own metrics, then run
+# `validate --check` before `run`. Every option: ../config.example.yaml
+datasource:
+  url: ${METRICS_URL}
+
+detectors:
+  # REPLACE: the query must exist in your store. Aggregate it: one model per returned series.
+  - name: request_rate_drop
+    query: sum(rate(http_requests_total[5m]))
+    direction: below          # above | below | both
+    min_expected: 1           # ignore drops while less than this is expected (quiet hours)
+    # No model section: the default ensemble. It needs 5 days of history and replays 7.

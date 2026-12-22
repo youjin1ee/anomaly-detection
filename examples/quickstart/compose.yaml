@@ -1,0 +1,20 @@
+# Only the detector, against a store you already run.
+#   export METRICS_URL=http://host.docker.internal:9090   # a store on this machine
+#   docker compose build
+#   docker compose run --rm detector validate --config /etc/anomaly-detection/config.yaml --check
+#   docker compose up -d
+name: anomaly-detection
+
+services:
+  detector:
+    image: ${AD_IMAGE:-anomaly-detection:local}
+    build:
+      context: ../..
+    environment:
+      METRICS_URL: ${METRICS_URL:?set METRICS_URL to the base URL of your metrics store}
+    volumes:
+      - ./config.yaml:/etc/anomaly-detection/config.yaml:ro
+    # Docker Desktop resolves this name by itself, Docker Engine on Linux needs the mapping.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:${DETECTOR_PORT:-8080}:8080"]
+    restart: unless-stopped

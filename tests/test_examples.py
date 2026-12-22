@@ -16,10 +16,12 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
     [
         "config.example.yaml",
         "compose/config-prometheus.yaml",
+        "quickstart/config.yaml",
     ],
 )
 def test_example_configs_load_and_build_models(path, monkeypatch):
     monkeypatch.setenv("METRICS_TOKEN", "x")
+    monkeypatch.setenv("METRICS_URL", "http://prometheus:9090")
     cfg = load_config(EXAMPLES / path)
     for d in cfg.detectors:
         create_model(d.model.kind, dict(d.model.params), cfg.interval_of(d))
@@ -28,7 +30,9 @@ def test_example_configs_load_and_build_models(path, monkeypatch):
         assert samples_needed(st) <= st.backfill / st.interval + 1, st.cfg.name
 
 
-@pytest.mark.parametrize("path", ["compose/compose.yaml", "compose/prometheus.yml"])
+@pytest.mark.parametrize(
+    "path", ["compose/compose.yaml", "compose/prometheus.yml", "quickstart/compose.yaml"]
+)
 def test_example_yaml_parses(path):
     assert yaml.safe_load((EXAMPLES / path).read_text())
 

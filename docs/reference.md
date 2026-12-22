@@ -30,7 +30,7 @@ Evaluation and replay tools are in [evaluation.md](evaluation.md#tools).
 
 ## Models
 
-When a detector has no `model` section, the sidecar uses the `ensemble` of the [models table](#models) with
+When a detector has no `model` section, the sidecar uses the `ensemble` (see the table below) with
 its default configuration (decided 2026-11-30 from [m7-final-select](results/m7-final-select.md)):
 
 - members `awsrcf-nab` (AWS Random Cut Forest, NAB scoreboard setting), `subpca`, `fixed` (limits at half
@@ -51,7 +51,7 @@ its default configuration (decided 2026-11-30 from [m7-final-select](results/m7-
   `backfill` is 7 days for an ensemble detector, 15 days for `seasonal` and 1 day for other
   models. An explicit `defaults.backfill` overrides all of these
 
-Models:
+All model kinds:
 
 | kind | what it does | when to use |
 |---|---|---|
@@ -85,7 +85,7 @@ Never import overlapping blocks into a live store. See the
 
 ## Container image and Kubernetes
 
-No public container image is published yet. Container image (multi-arch Dockerfile, non-root, Python 3.12 slim, plus a jlink Java runtime and
+No public container image is published yet: build it yourself (multi-arch Dockerfile, non-root, Python 3.12 slim, plus a jlink Java runtime and
 the AWS RCF jars for the default ensemble; the jars are downloaded at build time and checked
 against pinned hashes):
 
@@ -176,7 +176,7 @@ detectors:
 
 `confirm_samples` defaults to 1. For instant-query consumers, set it to 2 or 3 to require
 consecutive detector observations before reporting a threshold crossing. This applies to
-both stages, including forced zero drops. At a one-minute cadence, 2 adds at least one
+both alert levels, including forced zero drops. At a one-minute cadence, 2 adds at least one
 minute of delay and misses isolated one-minute incidents. Keep 1 if alert rules already
 require persistence or an immediate response is essential.
 
@@ -430,5 +430,5 @@ Band form, if you prefer to see the value leave the band: `anomaly_value < anoma
   original metric or on `anomaly_score`, as shown in [Alerting](#alerting).
 - Scores are not calibrated probabilities. Thresholds need a look at your own data, and
   `anomaly-detection-eval` is there to help with that.
-- Only the Prometheus HTTP API is read. Stores that do not implement `query_range` and
-  `query` are not supported.
+- Metrics are read over the Prometheus HTTP API or the [MCP tool](#read-metrics-over-mcp). Stores that
+  offer neither `query_range` and `query` nor that tool are not supported.

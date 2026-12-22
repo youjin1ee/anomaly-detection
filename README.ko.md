@@ -75,7 +75,11 @@ docker compose up -d
 
 ![F1 by data set and method](docs/assets/benchmark-f1.png)
 
+오른쪽에 있을수록 좋습니다. 가로선은 95% 구간이며, 많이 겹치면 실제 차이가 아닐 수 있습니다. 채운 점은 규칙 층을 적용한 결과, 빈 점은 적용하지 않은 결과입니다.
+
 ![Detection against false alerts](docs/assets/benchmark-tradeoff.png)
+
+왼쪽 위에 있을수록 좋습니다. 이벤트를 더 많이 찾고 헛알림은 적다는 뜻입니다. 칸마다 가로축 눈금이 다르므로 같은 칸 안에서만 비교하세요.
 
 NAB warning 알림 (시계열 56개, 라벨된 이벤트 100건):
 

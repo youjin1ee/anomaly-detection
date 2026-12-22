@@ -14,7 +14,8 @@ RUN uv sync --frozen --no-dev --no-editable
 # awsrcf-nab, a member of the default ensemble, runs in a Java child process (sidecar/awsrcf).
 # jammy keeps the glibc of the jlink runtime below the one of the final image. The jars come
 # from Maven Central and are checked against pinned hashes. Only java.base is linked.
-FROM eclipse-temurin:21-jdk-jammy AS awsrcf
+# The tag is exact so that THIRD_PARTY_NOTICES.md can name the matching Java source archive.
+FROM eclipse-temurin:21.0.13.1_2-jdk-jammy AS awsrcf
 WORKDIR /awsrcf
 COPY <<'LIST' /awsrcf/jars.txt
 software/amazon/randomcutforest/randomcutforest-core/4.4.0/randomcutforest-core-4.4.0.jar 2e851c82add6d4bcdd13e5cd85fdd091b8a28185fe104775761e8ff6606fd51b
@@ -28,6 +29,18 @@ RUN set -eu; mkdir jars; \
       curl -fsSL -o "jars/${path##*/}" "https://repo1.maven.org/maven2/$path"; \
       echo "$sha  jars/${path##*/}" | sha256sum -c -; \
     done < jars.txt
+# License texts that jlink and the jars leave out. The Random Cut Forest jars carry none, so they
+# come from the upstream 4.4.0-java tag (commit 1ab2a3c1).
+RUN set -eu; mkdir -p /licenses/random-cut-forest /licenses/java-runtime; \
+    cp /opt/java/openjdk/NOTICE /opt/java/openjdk/release /licenses/java-runtime/; \
+    while read -r file sha; do \
+      curl -fsSL -o "/licenses/random-cut-forest/$file" \
+        "https://raw.githubusercontent.com/aws/random-cut-forest-by-aws/1ab2a3c1bcbfdb9f08ac4021d2e7931742adb3ac/$file"; \
+      echo "$sha  /licenses/random-cut-forest/$file" | sha256sum -c -; \
+    done <<'SUMS'
+LICENSE cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+NOTICE 43369c2386fa15a1d6d7aa2142b478ec3cd274e074ea1a5661a3039ef1392250
+SUMS
 COPY scripts/build-awsrcf-bridge.sh /src/scripts/build-awsrcf-bridge.sh
 COPY sidecar/awsrcf /src/sidecar/awsrcf
 RUN sh /src/scripts/build-awsrcf-bridge.sh /awsrcf/jars \
@@ -39,6 +52,8 @@ RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 COPY --from=build /app/.venv /app/.venv
 COPY --from=awsrcf /awsrcf/jars /opt/awsrcf/jars
 COPY --from=awsrcf /opt/jre /opt/awsrcf/jre
+COPY --from=awsrcf /licenses /licenses
+COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 \
     ANOMALY_AWSRCF_HOME=/opt/awsrcf/jars ANOMALY_AWSRCF_JAVA=/opt/awsrcf/jre/bin/java \
     ANOMALY_AWSRCF_JAVA_OPTS="-Xmx512m -XX:+UseSerialGC"

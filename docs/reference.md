@@ -70,7 +70,7 @@ only has to implement `update(timestamp, value) -> ModelOutput | None`.
 ## Demo notes
 
 The demo is in [`examples/compose`](../examples/compose); the commands are in the
-[README](../README.md#try-the-demo). For an automated check, run `scripts/compose-smoke.sh` from the repository root with
+[README](../README.md#quick-start). For an automated check, run `scripts/compose-smoke.sh` from the repository root with
 Docker Compose and Python 3. It uses a disposable project on random loopback ports.
 The interactive demo uses loopback ports 9100 (generator), 9090 (Prometheus) and 8080
 (detector). Stop the old demo before upgrading. The new stack uses a fresh volume and

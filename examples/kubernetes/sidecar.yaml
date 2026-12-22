@@ -1,3 +1,9 @@
+# Replace before applying:
+#   <registry>/anomaly-detection:<tag>   no public image is published, build and push your own:
+#       docker build -t <registry>/anomaly-detection:<tag> .   (on the architecture of your nodes)
+#       docker push <registry>/anomaly-detection:<tag>
+#   datasource.url and the detector queries in the ConfigMap. Steps: docs/setup.md
+#
 # Point datasource.url at an existing store with application history. The small
 # Prometheus in this pod only stores detector scores. Query it on 127.0.0.1:9090.
 # Use the shadow example for durable history across pod replacements.
@@ -68,7 +74,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
         - name: anomaly-detection
-          image: anomaly-detection:0.1.0
+          image: <registry>/anomaly-detection:<tag>
           args: ["run", "--config", "/etc/anomaly-detection/config.yaml"]
           ports: [{name: metrics, containerPort: 8080}]
           volumeMounts:

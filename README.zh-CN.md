@@ -71,6 +71,8 @@ docker compose up -d
 
 ## 基准测试
 
+**在 NAB 数据集的 warning 告警上，默认集成模型检出的事件比例与 rrcf 相近（63% 对 64%），误报约为其一半（每条序列每天 0.16 次对 0.31 次）。** 在其他数据集和 critical 告警上结果互有优劣，详见下文。
+
 在三个公开数据集上，把默认的 `ensemble` 与单一模型做对比，逐个样本回放。warning 告警指分数达到 0.5 及以上，critical 告警指 0.9 及以上。这里要求连续 3 个样本超过阈值才算一次告警。
 
 ![F1 by data set and method](docs/assets/benchmark-f1.png)

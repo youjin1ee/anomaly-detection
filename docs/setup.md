@@ -190,14 +190,14 @@ Put these under `datasource:`. `${VAR}` is replaced from the environment in that
 With Docker, pass each extra variable and file into the container (`environment:` and `volumes:`
 in `compose.yaml`).
 
-| store | datasource | run against |
-|---|---|---|
-| Prometheus | `url: http://prometheus:9090` ([API](https://prometheus.io/docs/prometheus/latest/querying/api/)) | yes, 3.15.1 |
-| VictoriaMetrics single | `url: http://victoriametrics:8428` ([API](https://docs.victoriametrics.com/victoriametrics/single-server-victoriametrics/#prometheus-querying-api-usage)) | yes, 1.156.0 |
-| VictoriaMetrics cluster | `url: http://vmselect:8481`, `path_prefix: /select/0/prometheus` (0 is the account ID, [URL format](https://docs.victoriametrics.com/victoriametrics/cluster-victoriametrics/#url-format)) | no, config only |
-| Thanos Querier | `url: http://thanos-query:10902` (your `--http-address` port; add `path_prefix` if you set `--web.route-prefix`, [docs](https://thanos.io/tip/components/query.md/)) | no, config only |
-| Mimir | `url: http://mimir:8080`, `path_prefix: /prometheus`, `headers: {X-Scope-OrgID: <tenant>}` ([HTTP API](https://grafana.com/docs/mimir/latest/references/http-api/)) | no, config only |
-| Cortex | as Mimir, with your Cortex address ([HTTP API](https://cortexmetrics.io/docs/api/)) | no, config only |
+| store | datasource |
+|---|---|
+| Prometheus | `url: http://prometheus:9090` ([API](https://prometheus.io/docs/prometheus/latest/querying/api/)) |
+| VictoriaMetrics single | `url: http://victoriametrics:8428` ([API](https://docs.victoriametrics.com/victoriametrics/single-server-victoriametrics/#prometheus-querying-api-usage)) |
+| VictoriaMetrics cluster | `url: http://vmselect:8481`, `path_prefix: /select/0/prometheus` (0 is the account ID, [URL format](https://docs.victoriametrics.com/victoriametrics/cluster-victoriametrics/#url-format)) |
+| Thanos Querier | `url: http://thanos-query:10902` (your `--http-address` port; add `path_prefix` if you set `--web.route-prefix`, [docs](https://thanos.io/tip/components/query.md/)) |
+| Mimir | `url: http://mimir:8080`, `path_prefix: /prometheus`, `headers: {X-Scope-OrgID: <tenant>}` ([HTTP API](https://grafana.com/docs/mimir/latest/references/http-api/)) |
+| Cortex | as Mimir, with your Cortex address ([HTTP API](https://cortexmetrics.io/docs/api/)) |
 
 The Mimir and Cortex ports depend on your deployment.
 
@@ -206,11 +206,11 @@ Authentication and TLS:
 ```yaml
 datasource:
   url: https://metrics.example.org
-  auth: {type: basic, username: reader, password: "${METRICS_PASSWORD}"}   # run against: yes
-  # auth: {type: bearer, token: "${METRICS_TOKEN}"}                        # tests only
+  auth: {type: basic, username: reader, password: "${METRICS_PASSWORD}"}
+  # auth: {type: bearer, token: "${METRICS_TOKEN}"}
   # auth: {type: bearer, token_file: /run/secrets/metrics-token}
   tls:
-    ca_file: /etc/anomaly-detection/ca.pem                                 # private CA, run against: yes
+    ca_file: /etc/anomaly-detection/ca.pem   # private CA
 ```
 
 ## Scrape the scores

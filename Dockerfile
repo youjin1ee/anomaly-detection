@@ -20,9 +20,9 @@ WORKDIR /awsrcf
 COPY <<'LIST' /awsrcf/jars.txt
 software/amazon/randomcutforest/randomcutforest-core/4.4.0/randomcutforest-core-4.4.0.jar 2e851c82add6d4bcdd13e5cd85fdd091b8a28185fe104775761e8ff6606fd51b
 software/amazon/randomcutforest/randomcutforest-parkservices/4.4.0/randomcutforest-parkservices-4.4.0.jar f6d0c91177536063bd2c66825acec8431972d11895628c8f8b65d18edf6cae01
-com/fasterxml/jackson/core/jackson-annotations/2.16.0/jackson-annotations-2.16.0.jar c4b90ea0c0074da17efdc3aa23973525f25d6f34725692169748f529547334a6
-com/fasterxml/jackson/core/jackson-core/2.16.0/jackson-core-2.16.0.jar 66e2cde4cc7e565d5fce2a2998b64e991777bf9fad4d220735c525fd8d01c31a
-com/fasterxml/jackson/core/jackson-databind/2.16.0/jackson-databind-2.16.0.jar 8aaf1753823be70b798290e5826ab5bfe015d35b3a36a5d3c2ec9f57d4b0138b
+com/fasterxml/jackson/core/jackson-annotations/2.18.13/jackson-annotations-2.18.13.jar 1b074c3c1fce65e33fe9adad65a26eb7f81ecdf6b1460c83575ef45b70a11f6f
+com/fasterxml/jackson/core/jackson-core/2.18.13/jackson-core-2.18.13.jar 7bc8383608fcda9869e139d920470dd7cbf486dfb76221f7421a409e2e30d2ec
+com/fasterxml/jackson/core/jackson-databind/2.18.13/jackson-databind-2.18.13.jar 86711e5ca22a07118ef281b0766232017965a6588b0eec1280fbcab9e9401219
 LIST
 RUN set -eu; mkdir jars; \
     while read -r path sha; do \

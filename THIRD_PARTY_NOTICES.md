@@ -9,9 +9,9 @@ itself is Apache-2.0 (`/licenses/LICENSE`).
 | --- | --- | --- | --- | --- |
 | randomcutforest-core | 4.4.0 | Apache-2.0 | https://github.com/aws/random-cut-forest-by-aws/tree/4.4.0-java | `/licenses/random-cut-forest/` |
 | randomcutforest-parkservices | 4.4.0 | Apache-2.0 | https://github.com/aws/random-cut-forest-by-aws/tree/4.4.0-java | `/licenses/random-cut-forest/` |
-| jackson-annotations | 2.16.0 | Apache-2.0 | https://github.com/FasterXML/jackson-annotations | `META-INF/` in the jar |
-| jackson-core | 2.16.0 | Apache-2.0, bundles MIT and BSD-2-Clause code | https://github.com/FasterXML/jackson-core | `META-INF/` in the jar |
-| jackson-databind | 2.16.0 | Apache-2.0 | https://github.com/FasterXML/jackson-databind | `META-INF/` in the jar |
+| jackson-annotations | 2.18.13 | Apache-2.0 | https://github.com/FasterXML/jackson-annotations | `META-INF/` in the jar |
+| jackson-core | 2.18.13 | Apache-2.0, bundles MIT and BSD-2-Clause code | https://github.com/FasterXML/jackson-core | `META-INF/` in the jar |
+| jackson-databind | 2.18.13 | Apache-2.0 | https://github.com/FasterXML/jackson-databind | `META-INF/` in the jar |
 
 The NOTICE of Random Cut Forest reads:
 

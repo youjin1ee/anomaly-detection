@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import math
 import socket
 import ssl
@@ -18,26 +17,9 @@ from .prom import PromClient, QueryError
 from .runner import DetectorState, Runner, build_pipeline
 
 
-def _secrets(ds: DatasourceConfig) -> list[str]:
-    found = list(ds.headers.values())
-    if ds.auth.type == "bearer":
-        found.append(ds.auth.resolve_token())
-    if ds.auth.type == "basic":
-        password = ds.auth.resolve_password()
-        found += [password, base64.b64encode(f"{ds.auth.username}:{password}".encode()).decode()]
-    found.append(urlsplit(ds.url).password or "")
-    return sorted((s for s in found if s), key=len, reverse=True)
-
-
-def _scrub(text: str, secrets: list[str]) -> str:
-    for secret in secrets:
-        text = text.replace(secret, "***")
-    return " ".join(text.split())
-
-
 def _public_url(url: str) -> str:
     parts = urlsplit(url)
-    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2], query="", fragment=""))
 
 
 def _chain(exc: BaseException | None) -> Iterator[BaseException]:
@@ -46,7 +28,7 @@ def _chain(exc: BaseException | None) -> Iterator[BaseException]:
         exc = exc.__cause__ or exc.__context__
 
 
-def _explain(exc: QueryError, ds: DatasourceConfig, secrets: list[str]) -> str:
+def _explain(exc: QueryError, ds: DatasourceConfig) -> str:
     """Why a query failed, in plain words."""
     text = str(exc)
     host = urlsplit(ds.url).hostname or ""
@@ -62,7 +44,7 @@ def _explain(exc: QueryError, ds: DatasourceConfig, secrets: list[str]) -> str:
     if any(isinstance(c, ssl.SSLError) for c in causes):
         reason = next(str(c) for c in causes if isinstance(c, ssl.SSLError))
         return (
-            f"store not reachable: TLS failed ({_scrub(reason, secrets)}). For a private CA set "
+            f"store not reachable: TLS failed ({reason}). For a private CA set "
             "datasource.tls.ca_file"
         )
     if any(isinstance(c, httpx.TimeoutException) for c in causes):
@@ -77,7 +59,7 @@ def _explain(exc: QueryError, ds: DatasourceConfig, secrets: list[str]) -> str:
             f"store answered HTTP {status}, but there is no Prometheus API at "
             f"{_public_url(ds.api_base)}: check datasource.url and datasource.path_prefix"
         )
-    return f"query failed: {_scrub(text, secrets)[:300]}"
+    return f"query failed: {' '.join(text.split())[:300]}"
 
 
 def _span(seconds: float) -> str:
@@ -115,12 +97,11 @@ def check_detector(
     runner: Runner, st: DetectorState, client: PromClient, ds: DatasourceConfig, now: float
 ) -> tuple[list[tuple[str, str]], int]:
     """(lines to print, series that would be kept)."""
-    secrets = _secrets(ds)
     end = math.floor(now / st.interval) * st.interval
     try:
         current = runner._current_samples(st, end)
     except QueryError as exc:
-        return [("FAIL", _explain(exc, ds, secrets))], 0
+        return [("FAIL", _explain(exc, ds))], 0
     out = [("OK", "store reachable and the query is accepted")]
 
     need = samples_needed(st)
@@ -129,7 +110,7 @@ def check_detector(
     try:
         history = runner._history(st, math.floor((now - window) / st.interval) * st.interval, end)
     except QueryError as exc:
-        return [*out, ("FAIL", "history: " + _explain(exc, ds, secrets))], 0
+        return [*out, ("FAIL", "history: " + _explain(exc, ds))], 0
     alive = {
         key: points for key, (points, _) in history.items() if end - points[-1][0] <= st.stale_after
     }

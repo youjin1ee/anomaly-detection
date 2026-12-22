@@ -10,7 +10,14 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 _DURATION_RE = re.compile(r"^(\d+)\s*(s|m|h|d|w)$")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
@@ -29,7 +36,7 @@ def parse_duration(value: Any) -> float:
         match = _DURATION_RE.match(value.strip())
         if match and int(match.group(1)) > 0:
             return float(int(match.group(1)) * _UNIT_SECONDS[match.group(2)])
-    raise ValueError(f"invalid duration {value!r}; use seconds or forms like 30s, 5m, 6h, 7d")
+    raise ValueError("invalid duration; use seconds or forms like 30s, 5m, 6h, 7d")
 
 
 def _expand_env(node: Any) -> Any:
@@ -49,6 +56,13 @@ def _expand_env(node: Any) -> Any:
     if isinstance(node, list):
         return [_expand_env(v) for v in node]
     return node
+
+
+def _read_secret(path: Path, field: str) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError as exc:  # the path is left out: it may be a token pasted into the wrong field
+        raise OSError(f"cannot read datasource.auth.{field}: {exc.strerror}") from None
 
 
 class _Strict(BaseModel):
@@ -75,12 +89,12 @@ class AuthConfig(_Strict):
 
     def resolve_token(self) -> str:
         if self.token_file:
-            return self.token_file.read_text().strip()
+            return _read_secret(self.token_file, "token_file")
         return self.token or ""
 
     def resolve_password(self) -> str:
         if self.password_file:
-            return self.password_file.read_text().strip()
+            return _read_secret(self.password_file, "password_file")
         return self.password or ""
 
 
@@ -110,6 +124,15 @@ class DatasourceConfig(_Strict):
     def _url(cls, v: str) -> str:
         if not v.startswith(("http://", "https://")):
             raise ValueError("url must start with http:// or https://")
+        # An unencoded / ? # in a password moves the rest of it into the path, where it is printed.
+        bad = "url cannot be parsed: percent-encode special characters in user name and password"
+        try:
+            parts = urlsplit(v)
+            _ = parts.port
+        except ValueError:
+            raise ValueError(bad) from None
+        if "@" in parts.path + parts.query + parts.fragment:
+            raise ValueError(bad)
         return v.rstrip("/")
 
     @field_validator("path_prefix")
@@ -122,6 +145,13 @@ class DatasourceConfig(_Strict):
 
     @model_validator(mode="after")
     def _transport(self) -> DatasourceConfig:
+        # The HTTP library rejects these only when sending, and quotes the value in its error.
+        values = {f"headers.{name}": value for name, value in self.headers.items()}
+        if self.auth.type == "bearer" and self.auth.token:
+            values["auth.token"] = f"Bearer {self.auth.token}"
+        for name, value in values.items():
+            if value != value.strip() or any(c in value for c in "\r\n\0\v\f"):
+                raise ValueError(f"{name} has a line break or surrounding white space")
         if self.protocol == "mcp":
             if self.path_prefix:
                 raise ValueError("use the full MCP endpoint URL and omit path_prefix")
@@ -277,10 +307,49 @@ class Config(_Strict):
         return d.stale_after or self.interval_of(d) * self.defaults.stale_after_intervals
 
 
+class ConfigError(ValueError):
+    """Why the file is invalid. Never quotes it: it may hold tokens and passwords."""
+
+
+def _key(part: int | str) -> str:
+    """One step of an error location. A typo such as `{token:abc}` makes the secret a key."""
+    match = re.match(r"([A-Za-z0-9_.-]+)(:|$)", str(part))
+    if not match:
+        return "<key>"
+    return match[1] + ("..." if match[2] else "")
+
+
+def _yaml_reason(exc: yaml.MarkedYAMLError, text: str) -> str:
+    mark = exc.problem_mark or exc.context_mark
+    if not mark:
+        return "YAML error"
+    # PyYAML quotes pieces of the file (tags, aliases) in some messages.
+    problem = re.sub(r"'.*'|\".*\"", "...", exc.problem or "")
+    known = {*DatasourceConfig.model_fields, *AuthConfig.model_fields, *TLSConfig.model_fields}
+    start = exc.context_mark or mark
+    lines = text.splitlines()
+    field = re.match(r"\s*(\w+):", lines[start.line]) if start.line < len(lines) else None
+    where = f" in {field[1]}" if field and field[1] in known else ""
+    return f"YAML error at line {mark.line + 1}{where}: {problem}"
+
+
 def load_config(path: str | Path) -> Config:
-    raw = yaml.safe_load(Path(path).read_text())
+    text = Path(path).read_text()
+    try:
+        raw = yaml.safe_load(text)
+    except yaml.MarkedYAMLError as exc:
+        raise ConfigError(_yaml_reason(exc, text)) from None
+    except Exception as exc:  # tags such as !!int raise errors that quote the value
+        raise ConfigError(f"YAML error: {type(exc).__name__}") from None
     if not isinstance(raw, dict):
-        raise ValueError("config root must be a mapping")
+        raise ConfigError("config root must be a mapping")
     if "datasource" in raw:
         raw["datasource"] = _expand_env(raw["datasource"])
-    return Config.model_validate(raw)
+    try:
+        return Config.model_validate(raw)
+    except ValidationError as exc:
+        reasons = []
+        for error in exc.errors(include_input=False):
+            where = ".".join(map(_key, error["loc"]))
+            reasons.append(f"{where}: {error['msg']}" if where else error["msg"])
+        raise ConfigError("; ".join(reasons)) from None

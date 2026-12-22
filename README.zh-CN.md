@@ -93,7 +93,7 @@ NAB 上的 warning 告警（56 条序列，100 个带标注的事件）：
 **它并非在所有情况下都更好：**
 
 - NAB 上的 critical 告警，与另外五种方法均无显著差异。
-- 在 SMD 的 critical 告警（6 台和 28 台机器） 以及 SMD 28 台机器的 warning 告警上，Sub-PCA 优于它。
+- 在 SMD 的 critical 告警（6 台和 28 台机器）以及 SMD 28 台机器的 warning 告警上，Sub-PCA 优于它。
 - 在 SMD 28 台机器的 warning 告警上，静态阈值优于它。
 - 在 PSM 的 critical 告警上，rrcf、Sub-PCA、AWS RCF 和 seasonal 的点估计更高（PSM 只有一台机器，因此没有区间）。
 - 只看所有方法都能发出告警的 46 个 NAB 文件时（这项检查是在看到结果之后做的），它在 warning 告警上相对静态阈值的优势不再显著。

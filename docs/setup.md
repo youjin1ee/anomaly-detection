@@ -44,6 +44,12 @@ A model gives no score until it has seen enough samples. At start, each detector
 - `warmup_samples` adds its own minimum. For the ensemble,
   `anomaly_detector_training_samples_remaining` shows how many samples are still missing.
 - `toto` and `tspulse` are experimental extras and are not covered here.
+- **Over the [MCP datasource](reference.md#read-metrics-over-mcp) a long backfill is slow.** A
+  request holds 60 points per series and at most two requests start per second. A 15 day
+  `seasonal` backfill at 60s is 361 value requests and as many for the `timestamp_query` that MCP
+  requires: at least about 6 minutes per detector, about 3 with `pair_queries: true`. Detectors
+  share the limit, so their times add up. These times are calculated from the request pace, not
+  measured.
 
 `validate --check` tells you, per detector, whether your store and your `backfill` are enough and
 roughly when scoring starts.

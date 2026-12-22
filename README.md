@@ -40,11 +40,12 @@ curl -X POST 'localhost:9100/fault?kind=request_drop&seconds=900'
 curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_score{detector="request_rate_drop"}'
 ```
 
-The demo uses loopback ports 9090, 9100 and 8080. `docker compose down -v` removes it.
+The demo uses loopback ports 9090, 9100 and 8080.
 
 ## Connect your own store
 
 ```sh
+docker compose down -v   # stop the demo, it uses port 8080 too
 cd ../quickstart
 # Edit config.yaml: replace the query with one of your own metrics.
 export METRICS_URL=http://host.docker.internal:9090   # a store on this machine

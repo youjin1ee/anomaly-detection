@@ -361,7 +361,7 @@ A detector without a `model` section runs `kind: ensemble` with no parameters:
 | rule layer | on, `metric_kind: other` |
 | hold | off (no `hold` anywhere in the members) |
 | stages | budgets 1 and 0.1 alerts per series per day, `anomaly_tier` |
-| warm-up, calibration | 2 and 3 days. `defaults.backfill` is 7 days for such a detector (1 day for others) |
+| warm-up, calibration | 2 and 3 days. `defaults.backfill` is 7 days for such a detector (15 days for `seasonal`, 1 day for others) |
 
 Why this and not another: the selection in [m7-final-select](results/m7-final-select.md) ranked 21
 candidates with a pooled objective over 8 data sets and a leave-one-dataset-out check. The top

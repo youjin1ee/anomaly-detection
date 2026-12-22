@@ -21,7 +21,9 @@ server:
 
 defaults:
   interval: 60s                        # evaluation period, also the model's sample spacing
-  backfill: 1d                         # history replayed at start
+  # History replayed at start. Unset: 7d for ensemble, 15d for seasonal, 1d for other models.
+  # Setting it here replaces all of those for every detector without its own backfill.
+  # backfill: 7d
   max_series_per_detector: 100
   max_series_total: 500
   stale_after_intervals: 30            # forget a series that has not appeared for this long

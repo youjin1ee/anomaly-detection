@@ -250,11 +250,13 @@ class ServerConfig(_Strict):
 
 
 ENSEMBLE_BACKFILL = 7 * 86400.0  # warm-up 2 days + calibration 3 days + margin
+SEASONAL_BACKFILL = 15 * 86400.0  # the weekly pattern needs 14 days + margin
 
 
 class Defaults(_Strict):
     interval: float = 60.0
-    # None: 1 day, or 7 days for an ensemble detector (it needs 5 days before its first score).
+    # None: 7 days for an ensemble detector (it needs 5 days before its first score), 15 days
+    # for seasonal (weekly pattern), 1 day for the rest.
     backfill: float | None = None
     max_series_per_detector: int = Field(default=100, ge=1)
     max_series_total: int = Field(default=500, ge=1)
@@ -298,7 +300,8 @@ class Config(_Strict):
             return d.backfill
         if self.defaults.backfill is not None:
             return self.defaults.backfill
-        return ENSEMBLE_BACKFILL if d.model.kind == "ensemble" else 86400.0
+        by_kind = {"ensemble": ENSEMBLE_BACKFILL, "seasonal": SEASONAL_BACKFILL}
+        return by_kind.get(d.model.kind, 86400.0)
 
     def max_series_of(self, d: DetectorConfig) -> int:
         return d.max_series or self.defaults.max_series_per_detector

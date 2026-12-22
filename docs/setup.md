@@ -19,16 +19,19 @@ A model gives no score until it has seen enough samples. At start, each detector
 | model (`model:`) | minimum before the first score | recommended `backfill` | default `backfill` |
 |---|---|---|---|
 | `ensemble` (no `model` section) | 7201 samples (5d): 2d warm-up, 3d calibration | `7d` | `7d` |
-| `seasonal`, daily | 2873 samples (2d) | `7d` (its full 7 day lookback) | **`1d`, too short** |
-| `seasonal`, weekly only | 20153 samples (14d) | `15d` or more (it looks back up to 4 weeks) | **`1d`, too short** |
+| `seasonal`, daily | 2873 samples (2d) | `7d` (its full 7 day lookback) | `15d` |
+| `seasonal`, weekly only | 20153 samples (14d) | `15d` or more (it looks back up to 4 weeks) | `15d` |
 | `awsrcf` (needs a JVM) | 65 samples (65m) | `1d` | `1d` |
 | `rcf` | 1061 samples (17h41m) | `1d` | `1d` |
 | `subpca` | 272 samples (4h32m) | `1d` | `1d` |
 | `static` | 1 sample | any | `1d` |
 
-- **Seasonal detectors need `backfill` set.** `seasonal` without a `seasonality` uses daily and
-  weekly: it scores from 2 days on the daily pattern and switches to the weekly one once it has
-  14 days, so use `backfill: 15d` to start with both.
+- **`seasonal` replays 15 days by default.** Without a `seasonality` it uses daily and weekly: it
+  scores from 2 days on the daily pattern and switches to the weekly one once it has 14 days, so
+  15 days starts it with both.
+- **`defaults.backfill` overrides every default above,** for each detector that sets no `backfill`
+  of its own. With `defaults.backfill: 1d`, a seasonal detector gets 1 day and gives no score
+  after a restart until the second day has arrived live.
 - **With less history than the minimum** there is no `anomaly_score` for the series and
   `anomaly_detector_ready` is 0. The detector keeps learning from live samples, but nothing is
   saved: after a restart it starts again from what `backfill` replays. If `backfill` is shorter

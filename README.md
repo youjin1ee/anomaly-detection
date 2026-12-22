@@ -117,8 +117,8 @@ numbers are low: precision is 0.27, so most warning alerts match no labelled eve
 - Static limits beat it on SMD 28-machine warning alerts.
 - On PSM critical alerts, rrcf, Sub-PCA, AWS RCF and seasonal have a higher point estimate (PSM
   is one machine, so there is no interval).
-- On the 46 NAB files where every method can alert (checked after seeing the results), its lead
-  over static limits is no longer significant.
+- On the 46 NAB files where every method can alert (checked after seeing the results), its
+  warning alert lead over static limits is no longer significant.
 - **This is not out-of-sample.** The default configuration was chosen partly on these data sets,
   which favours it.
 - The data sets are not Prometheus service metrics, and the silent failure case above is not

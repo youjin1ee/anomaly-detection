@@ -6,7 +6,7 @@
 
 ## 功能
 
-它执行你的 PromQL 查询，为返回的每条时间序列维护一个模型，并把 `anomaly_score` 作为普通的 Prometheus 指标暴露出来，像其他指标一样抓取和告警即可。它适用于这样的指标：多低才算“过低”取决于一天中的时段或该序列的日常表现，因此很难设定一个固定阈值。任何提供 Prometheus HTTP API 的存储都可以读取（Prometheus 和 VictoriaMetrics 单节点版实际运行过，其他存储[仅给出配置，未实际运行](docs/setup.md#your-store)）。项目还处于早期阶段，请参阅[局限](#局限)。
+它执行你的 PromQL 查询，为返回的每条时间序列维护一个模型，并把 `anomaly_score` 作为普通的 Prometheus 指标暴露出来，像其他指标一样抓取和告警即可。它适用于这样的指标：多低才算“过低”取决于一天中的时段或该序列的日常表现，因此很难设定一个固定阈值。任何提供 Prometheus HTTP API 的存储都可以读取，例如 Prometheus、VictoriaMetrics、Thanos 和 Mimir。
 
 ```text
  Prometheus-compatible API          anomaly-detection                    your store

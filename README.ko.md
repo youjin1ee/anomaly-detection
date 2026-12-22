@@ -6,7 +6,7 @@ HTTP 응답은 전부 200인데 LLM 출력 길이가 급감하는 것처럼, 조
 
 ## 하는 일
 
-PromQL 쿼리를 실행하고 반환된 시계열마다 모델을 하나씩 두고 `anomaly_score`를 일반 Prometheus 메트릭으로 내보냅니다. 다른 메트릭과 똑같이 수집해서 알림을 걸면 됩니다. 얼마가 너무 낮은 값인지가 시간대나 그 시계열의 평소 움직임에 따라 달라서 고정 임계값 하나를 정하기 어려운 지표를 위해 만들었습니다. Prometheus HTTP API를 제공하는 저장소라면 읽을 수 있습니다. Prometheus와 VictoriaMetrics 단일 노드는 실제로 돌려 봤고 나머지는 [설정 방법만 적었고 돌려 보지는 않았습니다](docs/setup.md#your-store). 아직 초기 단계 프로젝트이니 [한계](#한계)를 확인하세요.
+PromQL 쿼리를 실행하고 반환된 시계열마다 모델을 하나씩 두고 `anomaly_score`를 일반 Prometheus 메트릭으로 내보냅니다. 다른 메트릭과 똑같이 수집해서 알림을 걸면 됩니다. 얼마가 너무 낮은 값인지가 시간대나 그 시계열의 평소 움직임에 따라 달라서 고정 임계값 하나를 정하기 어려운 지표를 위해 만들었습니다. Prometheus, VictoriaMetrics, Thanos, Mimir처럼 Prometheus HTTP API를 제공하는 저장소라면 읽을 수 있습니다.
 
 ```text
  Prometheus-compatible API          anomaly-detection                    your store

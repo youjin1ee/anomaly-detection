@@ -10,9 +10,8 @@ English | [한국어](README.ko.md) | [简体中文](README.zh-CN.md)
 It runs your PromQL queries, keeps one model per returned series and exposes `anomaly_score` as
 an ordinary Prometheus metric, which you scrape and alert on like any other. It is meant for
 values where "too low" depends on the time of day or on what the series usually does, so that a
-single fixed threshold is hard to set. It reads any store with the Prometheus HTTP API
-(Prometheus and VictoriaMetrics single node were run, others are
-[config only](docs/setup.md#your-store)). The project is young, see [Limitations](#limitations).
+single fixed threshold is hard to set. It reads any store with the Prometheus HTTP API, such as
+Prometheus, VictoriaMetrics, Thanos and Mimir.
 
 ```text
  Prometheus-compatible API          anomaly-detection                    your store

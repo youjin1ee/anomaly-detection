@@ -12,8 +12,9 @@ No public container image is published yet: you build it from this repository.
 ## How much history do I need?
 
 A model gives no score until it has seen enough samples. At start, each detector replays
-`backfill` of history from your store. Times below are at the default `interval: 60s`; the
-requirement is a number of samples, so a 5m interval takes five times as long.
+`backfill` of history from your store. Sample counts below are at the default `interval: 60s`.
+`ensemble` and `seasonal` need days of history whatever the interval is. `awsrcf`, `rcf` and
+`subpca` need a fixed number of samples, so at `5m` they take five times as long.
 
 | model (`model:`) | minimum before the first score | recommended `backfill` | default `backfill` |
 |---|---|---|---|

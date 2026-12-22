@@ -10,9 +10,11 @@ def test_shared_members_give_the_same_tiers_as_a_model_of_its_own():
     values = 100 + 10 * np.sin(np.arange(1500) * 2 * np.pi / 96) + rng.normal(0, 1, 1500)
     values[1200:1215] = 300
     ts = np.arange(1500) * 900.0
-    methods = ("subpca", "subpca+no-rules", "seasonal", "fixed")
+    methods = ("subpca", "subpca+no-rules", "seasonal", "fixed", "rcf")
     shared = replay(methods, ts, values, 900.0, 0)
-    for m in methods:
+    # the 1024 sample forest of rrcf is not full in the 480 samples of warm-up and calibration
+    assert shared["fixed"]["calibrated"] and not shared["rcf"]["calibrated"]
+    for m in methods[:-1]:
         alone = create_model(
             "ensemble",
             {"members": [m.split("+")[0]], "seasonal_gate": None, "rules": "+" not in m},

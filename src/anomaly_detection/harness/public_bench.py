@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import multiprocessing as mp
 import os
 import platform
@@ -110,7 +111,8 @@ def replay(
         if model._down:
             raise RuntimeError(f"{m}: members unavailable: {model._down}")
     for m, model in models.items():
-        out[m]["calibrated"] = bool(model._cals)
+        # no threshold (too few calibration scores of its members) means it can never alert
+        out[m]["calibrated"] = math.isfinite(model._thr[0])
     for s in shared.values():
         getattr(s.model, "close", lambda: None)()
     return out
@@ -214,7 +216,6 @@ def _job(job: tuple[Series, int, Path, bool]) -> float:
         "interval": s.interval,
         "start": start,
         "days": days,
-        # without 100 calibration scores there is no threshold, so the method never alerts
         "uncalibrated": [m for m, r in res.items() if not r["calibrated"]],
         "events": [(max(a, start) - start, b - start) for a, b in s.events if b >= start],
     }

@@ -225,3 +225,111 @@ scores. Definitions:
 - macro average: mean over the datasets of each kind, every dataset one vote.
 
 Compositions and settings are the same for every data set and not tuned per data set.
+
+## Tools
+
+Run from a checkout after `uv sync`. Each tool reports its own method.
+
+`anomaly-detection-eval` replays synthetic series with injected silent failures (request volume
+collapse, output length collapse, throughput drop with step time increase) through the models
+and reports event-level precision, recall, F1, detection delay and false alarms per day, with a
+fixed threshold as comparison. Definitions are above and
+the numbers of the latest run in [results/](results/).
+
+```sh
+uv run anomaly-detection-eval --models fixed,seasonal,rcf --variants 20 --workers 8
+```
+
+`anomaly-detection-nab` runs the same models on the Numenta Anomaly Benchmark and reports the
+NAB score (three profiles), event metrics per category and the published scoreboard next to
+them. The data is downloaded on request and never stored in the repository; see the
+[NAB section](#nab-numenta-anomaly-benchmark).
+
+```sh
+uv run anomaly-detection-nab fetch --dest /path/to/nab
+uv run anomaly-detection-nab run --nab-dir /path/to/nab --scores-dir out/scores --workers 8
+uv run anomaly-detection-nab report --nab-dir /path/to/nab --scores-dir out/scores
+```
+
+`anomaly-detection-replay` replays a recorded dump of your own metrics (any Prometheus range
+query exported to CSV with the columns `timestamp`, `labels`, `value`, plain or gzip, one file
+per query) through the same models and counts alerts per series per day after a warm-up
+period. A recording has no labels, so every alert is a candidate false alarm. It is meant for
+checking how many alerts a model would have raised on your own quiet or messy data, with and
+without the low-traffic guards. The numbers of one such run are in
+[results/m2-real-replay.md](results/m2-real-replay.md).
+
+```sh
+uv run anomaly-detection-replay dumps/ --models fixed,seasonal,rcf --warmup-days 2 \
+    --workers 4 --cache-dir .replay-cache --json alerts.json
+```
+
+To score saved Prometheus range queries without a running metrics server, use the
+offline matrix replay. Save each `query_range` response in a separate JSON file.
+The full response, its `data` object or its `result` list are accepted. Match labels,
+step and evaluation ticks across the value and optional timestamp queries.
+
+```sh
+docker run --rm --network none --entrypoint python -v "$PWD/samples:/data:ro" anomaly-bench \
+  -m anomaly_detection.harness.matrix_eval /data/values.json --timestamps /data/times.json \
+  --step 60 --name queue_depth --direction above --metric-kind resource \
+  --confirm-samples 2 --sustained-shift --details > report.json
+```
+
+Build the image with `docker build -t anomaly-bench .`. Use the same detector name and
+labels for a paired comparison. Omit `--sustained-shift` to measure confirmation alone,
+then use `--confirm-samples 1` for the default ensemble. At 60 seconds this needs 7,201
+valid observations to return the first score. Use `--end` for the requested last tick
+in Unix seconds, especially if the final values are missing. Otherwise the most recent
+finite value across all series is the end. Without `--timestamps`, the grid time
+is the observation time and the replay cannot detect stale lookback values.
+
+The report gives accepted samples, resets, component states, points at each tier and
+the latest result. Missing data at the end yields `latest: null`. Labels and individual
+scores are omitted by default. Add `--include-labels` or `--details` for local analysis.
+Check `components.awsrcf-nab` before comparing a run with the full ensemble.
+Keep recorded metrics and reports private. Point counts measure alert activity.
+Measuring recall and false alarms also requires event labels.
+
+Add `--episodes` to see when a confirmed warning began, escalated, or returned.
+It works independently of `--details` and `--include-labels`. Each series gets an
+`episodes` list, including an empty list when no alert was confirmed. Each entry
+groups adjacent evaluation ticks at tier 1 or 2. An escalation stays in the same
+episode. `start`, `last`, `first_critical` and `last_critical` use evaluation times
+in Unix seconds. The two critical times are null for a warning-only episode.
+`warning_points` and `critical_points` count the ticks in each tier.
+
+The `end_reason` is `normal` if the next scored tick returned to tier 0, `gap`
+if the next tick was missing or unscored, and `open` if the episode reached the
+requested end. `seconds_since_prior_critical` measures from the most recent
+critical tick in a previous episode to this start. It is null before the first
+critical episode and after a gap. A short interval can flag a recurrence for
+review. Replay summaries have no effect on live alerting.
+
+`anomaly-detection-boom` does the same replay on the [Datadog BOOM](https://huggingface.co/datasets/Datadog/BOOM)
+observability metrics (Apache-2.0), one univariate series per variate, and adds per resolution,
+domain and metric type breakdowns, simultaneous alerts and an experiment that calibrates a
+per series threshold to a false alarm budget. Method and numbers:
+[results/m4-boom.md](results/m4-boom.md). The data stays outside the repository
+(`pip install 'anomaly-detection[boom]'` for the arrow reader).
+
+```sh
+uv run anomaly-detection-boom /path/to/boom --cache-dir cache --out-dir out --tag subset \
+    --max-days 14 --subset 20,40 --models fixed,seasonal,rcf,tspulse --workers 4
+```
+
+`anomaly-detection-ensemble` evaluates the ensemble judgement layer on the model score caches of
+the runs above (NAB, SMD, PSM, BOOM, recorded dumps, fault injection labs): single models and
+the combination methods side by side, with warning and critical alerts taken from false alarm budgets.
+Method and numbers: [results/m5-ensemble.md](results/m5-ensemble.md).
+
+```sh
+uv run anomaly-detection-ensemble run --out out/boom.json --boom-root /path/to/boom \
+    --boom-cache cache
+uv run anomaly-detection-ensemble report out/boom.json
+```
+
+For data with real noise, [`examples/inject-lab`](../examples/inject-lab) runs a serving engine
+under a compressed-day load, injects the same kind of silent failures with ground truth
+labels, and replays the dump through the same models (`python -m anomaly_detection.lab.replay`).
+Results of the first run: [results/m2-inject-lab.md](results/m2-inject-lab.md).

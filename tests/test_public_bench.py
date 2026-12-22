@@ -1,0 +1,44 @@
+import numpy as np
+
+from anomaly_detection.harness.public_bench import replay, summarize_dataset, unit_counts
+from anomaly_detection.models import create_model
+from anomaly_detection.pipeline import SeriesPipeline
+
+
+def test_shared_members_give_the_same_tiers_as_a_model_of_its_own():
+    rng = np.random.default_rng(0)
+    values = 100 + 10 * np.sin(np.arange(1500) * 2 * np.pi / 96) + rng.normal(0, 1, 1500)
+    values[1200:1215] = 300
+    ts = np.arange(1500) * 900.0
+    methods = ("subpca", "subpca+no-rules", "seasonal", "fixed")
+    shared = replay(methods, ts, values, 900.0, 0)
+    for m in methods:
+        alone = create_model(
+            "ensemble",
+            {"members": [m.split("+")[0]], "seasonal_gate": None, "rules": "+" not in m},
+            900.0,
+            0,
+        )
+        pipe = SeriesPipeline(alone, direction="both")
+        tiers = [pipe.update(t, v) for t, v in zip(ts, values, strict=True)]
+        assert shared[m]["tier"].tolist() == [-1 if r is None else r.tier for r in tiers], m
+    assert shared["fixed"]["tier"][1200:1215].max() == 2
+
+
+def test_unit_counts_merges_series_and_stages():
+    a, b = np.zeros(60, np.int8), np.zeros(60, np.int8)
+    a[10:13] = 1  # one warning alert inside the event
+    b[40:43] = 2  # one critical alert outside it
+    events = [(10, 14)]
+    assert unit_counts([a, b], events, 1)[:4] == (1, 1, 2, 1)
+    assert unit_counts([a, b], events, 2)[:4] == (1, 0, 1, 1)
+
+
+def test_summary_pairs_the_bootstrap_with_the_ensemble():
+    hit, miss = np.zeros(60, np.int8), np.zeros(60, np.int8)
+    hit[10:13] = 2
+    unit = {"events": [(10, 14)], "days": 1.0, "interval": 60.0}
+    unit["tiers"] = {"ensemble": [hit], "fixed": [miss]}
+    out = summarize_dataset([[unit] * 6], ["ensemble", "fixed"], boot=20)
+    assert out["ensemble"]["warning"]["f1_ci"] == [1.0, 1.0]
+    assert out["fixed"]["warning"]["ensemble_minus_ci"] == [1.0, 1.0]

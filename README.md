@@ -558,3 +558,7 @@ Results of the first run: [docs/results/m2-inject-lab.md](docs/results/m2-inject
   `anomaly-detection-eval` is there to help with that.
 - Only the Prometheus HTTP API is read. Stores that do not implement `query_range` and
   `query` are not supported.
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE).

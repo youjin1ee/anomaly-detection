@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import math
 import ssl
 from collections.abc import Iterator
 from dataclasses import dataclass
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import httpx
 
@@ -101,10 +103,26 @@ class PromClient:
         self._cfg = cfg
         headers = dict(cfg.headers)
         auth: httpx.Auth | None = None
+        # What a store might echo back in an error body.
+        secrets = list(cfg.headers.values())
+        basic: tuple[str, str] | None = None
         if cfg.auth.type == "bearer" and cfg.protocol != "mcp":
-            headers["Authorization"] = f"Bearer {cfg.auth.resolve_token()}"
+            secrets.append(cfg.auth.resolve_token())
+            headers["Authorization"] = f"Bearer {secrets[-1]}"
         elif cfg.auth.type == "basic":
-            auth = httpx.BasicAuth(cfg.auth.username or "", cfg.auth.resolve_password())
+            basic = (cfg.auth.username or "", cfg.auth.resolve_password())
+        # httpx logs every request URL, so credentials in it must travel as auth instead.
+        parts = urlsplit(cfg.api_base)
+        userinfo, _, host = parts.netloc.rpartition("@")
+        self._base = urlunsplit(parts._replace(netloc=host))
+        if userinfo:
+            user, _, password = userinfo.partition(":")
+            secrets.append(password)
+            basic = basic or (unquote(user), unquote(password))
+        if basic:
+            auth = httpx.BasicAuth(*basic)
+            secrets += [basic[1], base64.b64encode(":".join(basic).encode()).decode()]
+        self._secrets = sorted(filter(None, secrets), key=len, reverse=True)
         self._http = httpx.Client(
             headers=headers,
             auth=auth,
@@ -115,23 +133,30 @@ class PromClient:
         )
         self._rpc = MetricsRpc(cfg, self._http) if cfg.protocol == "mcp" else None
 
+    def _scrub(self, text: str) -> str:
+        for secret in self._secrets:
+            text = text.replace(secret, "***")
+        return text
+
     def close(self) -> None:
         self._http.close()
 
     def _get(self, path: str, params: dict[str, str | float]) -> dict:
-        url = f"{self._cfg.api_base}{path}"
+        url = f"{self._base}{path}"
         try:
             # POST would allow longer queries, but GET is accepted by every compatible store.
             resp = self._http.get(url, params=params)
         except httpx.HTTPError as exc:
-            raise QueryError(f"request failed: {exc.__class__.__name__}: {exc}") from exc
+            detail = self._scrub(str(exc))
+            raise QueryError(f"request failed: {exc.__class__.__name__}: {detail}") from exc
         try:
             body = resp.json()
         except ValueError:
             body = None
         if resp.status_code != 200 or not isinstance(body, dict) or body.get("status") != "success":
-            detail = body.get("error") if isinstance(body, dict) else resp.text[:200]
-            raise QueryError(f"HTTP {resp.status_code}: {detail}")
+            detail = body.get("error") if isinstance(body, dict) else resp.text
+            # Mask before cutting, so that no half of a secret is left over.
+            raise QueryError(f"HTTP {resp.status_code}: {self._scrub(str(detail))[:200]}")
         if not isinstance(body.get("data"), dict):
             raise QueryError("missing query response data")
         return body["data"]

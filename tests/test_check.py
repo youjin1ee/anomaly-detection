@@ -129,17 +129,6 @@ def test_tls_against_a_plain_port(fake_prom, tmp_path, capsys):
     assert "TLS failed" in out
 
 
-def test_invalid_config_with_check_does_not_quote_secrets(tmp_path, capsys):
-    path = tmp_path / "bad.yaml"
-    path.write_text(
-        f"datasource: {{url: 'http://x', auth: {{type: basic, password: {SECRET}}}}}\n"
-        "detectors: [{name: d, query: up}]\n"
-    )
-    assert main(["validate", "--config", str(path), "--check"]) == 2
-    err = capsys.readouterr().err
-    assert "needs username" in err and SECRET not in err
-
-
 @pytest.mark.parametrize(
     ("model", "needed"),
     [

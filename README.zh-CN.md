@@ -75,7 +75,11 @@ docker compose up -d
 
 ![F1 by data set and method](docs/assets/benchmark-f1.png)
 
+越靠右越好。横线是 95% 区间，重叠较多时，差异可能并不真实存在。实心标记应用了规则层，空心标记没有应用。
+
 ![Detection against false alerts](docs/assets/benchmark-tradeoff.png)
+
+越靠左上越好，即发现的事件更多、误报更少。各子图的横轴刻度不同，只应在同一子图内比较。
 
 NAB 上的 warning 告警（56 条序列，100 个带标注的事件）：
 

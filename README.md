@@ -92,7 +92,13 @@ needs 3 consecutive samples.
 
 ![F1 by data set and method](docs/assets/benchmark-f1.png)
 
+Further right is better. Lines are 95% intervals: where they overlap a lot, the difference may not
+be real. Filled markers use the rule layer, hollow ones do not.
+
 ![Detection against false alerts](docs/assets/benchmark-tradeoff.png)
+
+Up and to the left is better: more events found, fewer false alerts. Each panel has its own
+horizontal scale, so compare methods within a panel only.
 
 Warning alerts on NAB (56 series, 100 labelled events):
 

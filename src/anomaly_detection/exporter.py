@@ -71,7 +71,7 @@ class DetectorCollector:
             ),
             "anomaly_tier": GaugeMetricFamily(
                 "anomaly_tier",
-                "Alert stage of an ensemble model: 0 none, 1 ai analysis, 2 human",
+                "Alert stage of an ensemble model: 0 none, 1 warning alert, 2 critical alert",
             ),
             "anomaly_component_active": GaugeMetricFamily(
                 "anomaly_component_active",

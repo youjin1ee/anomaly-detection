@@ -48,7 +48,17 @@ def test_single_model_configs_keep_their_defaults(tmp_path):
     }
     cfg = load_config(write(tmp_path, doc))
     assert [d.model.kind for d in cfg.detectors] == ["seasonal", "seasonal"]
-    assert [cfg.backfill_of(d) for d in cfg.detectors] == [86400, 86400]
+    assert [cfg.backfill_of(d) for d in cfg.detectors] == [15 * 86400, 15 * 86400]
+
+
+@pytest.mark.parametrize(
+    ("kind", "defaults", "days"),
+    [("seasonal", {}, 15), ("rcf", {}, 1), ("seasonal", {"backfill": "1d"}, 1)],
+)
+def test_default_backfill_per_model(tmp_path, kind, defaults, days):
+    detectors = [{"name": "a", "query": "q", "model": kind}]
+    cfg = load_config(write(tmp_path, {**BASE, "defaults": defaults, "detectors": detectors}))
+    assert cfg.backfill_of(cfg.detectors[0]) == days * 86400
 
 
 def test_tenant_path_prefix(tmp_path):

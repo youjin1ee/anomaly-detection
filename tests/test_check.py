@@ -71,7 +71,7 @@ def test_short_history_warns_with_a_start_time(fake_prom, tmp_path, capsys):
 
 def test_backfill_shorter_than_the_model_needs(fake_prom, tmp_path, capsys):
     fake_prom.handler = store(30 * 86400)
-    path = config(tmp_path, fake_prom.url, model="seasonal")  # default backfill 1d
+    path = config(tmp_path, fake_prom.url, model="seasonal", backfill="1d")
     code, out = check(path, capsys)
     assert code == 0, out
     assert "backfill 1d replays 1441 samples" in out

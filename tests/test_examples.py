@@ -3,8 +3,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+from anomaly_detection.check import samples_needed
 from anomaly_detection.config import load_config
 from anomaly_detection.models import create_model
+from anomaly_detection.runner import Runner
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
@@ -21,6 +23,9 @@ def test_example_configs_load_and_build_models(path, monkeypatch):
     cfg = load_config(EXAMPLES / path)
     for d in cfg.detectors:
         create_model(d.model.kind, dict(d.model.params), cfg.interval_of(d))
+    for st in Runner(cfg, client=None).states:
+        # a shorter backfill leaves the detector silent after every restart
+        assert samples_needed(st) <= st.backfill / st.interval + 1, st.cfg.name
 
 
 @pytest.mark.parametrize("path", ["compose/compose.yaml", "compose/prometheus.yml"])

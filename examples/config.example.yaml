@@ -33,6 +33,7 @@ detectors:
     max_sample_age: 90s
     direction: below                    # above | below | both
     interval: 60s
+    backfill: 15d                       # seasonal needs 2 days, its weekly pattern 2 weeks
     min_expected: 1                     # ignore downward moves when the expected value is below this
     tolerance:                          # ignore small deviations, like ignoreNearExpected in AMP
       amount: 0

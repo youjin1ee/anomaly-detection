@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reproduces docs/benchmark.md. Usage: scripts/benchmark.sh OUT
-# Needs uv, git, curl, a JDK 17 or newer (JAVA_HOME or javac on PATH) and about 2 GB of disk.
+# Needs Linux, uv, curl, a JDK 17 or newer (JAVA_HOME or javac on PATH) and about 2 GB of disk.
 # Downloads the public data into DATA (default OUT/data) unless it is already there:
 #   NAB  github.com/numenta/NAB (MIT)
 #   SMD  github.com/NetManAIOps/OmniAnomaly, ServerMachineDataset (MIT)
@@ -20,9 +20,9 @@ run() { "$repo/.venv/bin/python" -m "$@"; }
 [ -d "$data/nab/data" ] || run anomaly_detection.harness.nab_cli fetch --dest "$data/nab"
 if [ ! -d "$data/smd/test" ]; then
   tmp=$(mktemp -d)
-  git clone -q --filter=blob:none --no-checkout https://github.com/NetManAIOps/OmniAnomaly "$tmp/repo"
-  git -C "$tmp/repo" checkout -q "$SMD_REF" -- ServerMachineDataset
-  mkdir -p "$data" && mv "$tmp/repo/ServerMachineDataset" "$data/smd"
+  curl -fsSL "https://codeload.github.com/NetManAIOps/OmniAnomaly/tar.gz/$SMD_REF" |
+    tar -xz -C "$tmp" "OmniAnomaly-$SMD_REF/ServerMachineDataset"
+  mkdir -p "$data" && mv "$tmp/OmniAnomaly-$SMD_REF/ServerMachineDataset" "$data/smd"
   rm -rf "$tmp"
 fi
 if [ ! -f "$data/psm/test_label.csv" ]; then

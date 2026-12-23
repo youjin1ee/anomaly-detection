@@ -107,8 +107,17 @@ def check_detector(
     need = samples_needed(st)
     replayed = math.floor(st.backfill / st.interval) + 1
     window = max(st.backfill, ((need or 1) - 1) * st.interval)
+
+    def since(seconds: float) -> dict:
+        return runner._history(st, math.floor((now - seconds) / st.interval) * st.interval, end)
+
     try:
-        history = runner._history(st, math.floor((now - window) / st.interval) * st.interval, end)
+        try:
+            history = since(window)
+        except QueryError:
+            if window == st.backfill:
+                raise
+            history = since(st.backfill)  # a store may refuse the wider look that `run` never takes
     except QueryError as exc:
         return [*out, ("FAIL", "history: " + _explain(exc, ds))], 0
     alive = {
@@ -156,7 +165,7 @@ def check_detector(
     if lengths and ready == len(lengths):
         out.append(("OK", f"history covers the {needed} this model needs"))
         return out, kept
-    best = max((n for n in lengths if n < need), default=0)
+    best = min(max((n for n in lengths if n < need), default=0), replayed)  # what `run` replays
     start = datetime.fromtimestamp(now + (need - best) * st.interval, UTC)
     out.append(
         (

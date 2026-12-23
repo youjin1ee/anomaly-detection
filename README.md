@@ -42,7 +42,7 @@ curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_score{detec
 Replace the query in `examples/quickstart/config.yaml` with one of your metrics, then run:
 
 ```sh
-docker compose down -v   # the demo uses the same port
+docker compose down   # still in examples/compose: stop the demo, it uses the same port
 cd ../quickstart
 export METRICS_URL=http://host.docker.internal:9090   # Prometheus on this machine
 docker compose build

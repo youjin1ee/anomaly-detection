@@ -112,6 +112,20 @@ def test_series_with_history_only_count_toward_the_total_cap(fake_prom, tmp_path
     assert "2 series over all detectors, only 1 are kept" in out
 
 
+def test_store_that_refuses_more_than_the_backfill_still_passes(fake_prom, tmp_path, capsys):
+    history = store(8 * 86400)
+
+    def handler(path, q):
+        if path.endswith("_range") and float(q["end"]) - float(q["start"]) > 1.5 * 86400:
+            return 400, {"status": "error", "error": "range too long"}
+        return history(path, q)
+
+    fake_prom.handler = handler
+    code, out = check(config(tmp_path, fake_prom.url, backfill="1d"), capsys)
+    assert code == 0, out
+    assert "short history: 0 of 1 series" in out
+
+
 def test_no_series_blocks(fake_prom, tmp_path, capsys):
     fake_prom.handler = lambda p, q: (200, vector() if p.endswith("/query") else matrix())
     code, out = check(config(tmp_path, fake_prom.url), capsys)

@@ -173,6 +173,19 @@ def test_refused_backfill_range_blocks_even_if_a_wider_one_answers(fake_prom, tm
     assert "history: query failed: HTTP 400: refused" in out
 
 
+def test_series_only_a_longer_look_finds_do_not_count(fake_prom, tmp_path, capsys):
+    def handler(path, q):
+        wide = path.endswith("_range") and float(q["end"]) - float(q["start"]) > 1.5 * 86400
+        if wide:
+            return store(8 * 86400)(path, q)
+        return 200, matrix() if path.endswith("_range") else vector()
+
+    fake_prom.handler = handler
+    code, out = check(config(tmp_path, fake_prom.url, backfill="1d"), capsys)
+    assert code == 1
+    assert "returns no series" in out
+
+
 def test_no_series_blocks(fake_prom, tmp_path, capsys):
     fake_prom.handler = lambda p, q: (200, vector() if p.endswith("/query") else matrix())
     code, out = check(config(tmp_path, fake_prom.url), capsys)

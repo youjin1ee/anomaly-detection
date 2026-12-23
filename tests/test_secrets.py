@@ -23,6 +23,8 @@ BAD = {
     "expanded variable": (flow(f"{URL}, auth: {{type: '${{S}}'}}"), "datasource.auth.type"),
     "misspelled key": (flow(f"{URL}, auth: {{type: bearer, tokn: {SECRET}}}"), "auth.tokn"),
     "no space after colon": (flow(f"{URL}, auth: {{token:{SECRET}}}"), "auth.token"),
+    "secret as a key": (flow(f"{URL}, auth: {{type: bearer, {SECRET}}}"), "auth.<key>"),
+    "secret as a header name": (flow(f"{URL}, headers: {{{SECRET}}}"), "headers.<key>"),
     "header without colon": (flow(f"{URL}, headers: {{Bearer {SECRET}}}"), "datasource.headers"),
     "headers as a list": (flow(f"{URL}, headers: ['A: {SECRET}']"), "datasource.headers"),
     "token of wrong type": (flow(f"{URL}, auth: {{token: [{SECRET}]}}"), "auth.token"),

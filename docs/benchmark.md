@@ -24,7 +24,8 @@ them as a check of the shipped default on data that helped choose it, which favo
 unit, so it has no interval: by point estimate the ensemble is level with rrcf on warning alerts
 (0.391 and 0.387) and above the others, and on critical alerts it is below rrcf, Sub-PCA, AWS
 RCF and seasonal. All comparisons above are with the same rule layer on both sides. Without the
-rule layer, static limits score 0.327 on SMD warning alerts, against 0.100 for the ensemble.
+rule layer, static limits score 0.327 on SMD (6 machines) warning alerts, against 0.108 for the ensemble
+without it.
 
 ![F1 by data set and method](assets/benchmark-f1.png)
 

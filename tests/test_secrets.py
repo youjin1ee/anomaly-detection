@@ -25,6 +25,7 @@ BAD = {
     "no space after colon": (flow(f"{URL}, auth: {{token:{SECRET}}}"), "auth.token"),
     "secret as a key": (flow(f"{URL}, auth: {{type: bearer, {SECRET}}}"), "auth.<key>"),
     "secret as a header name": (flow(f"{URL}, headers: {{{SECRET}}}"), "headers.<key>"),
+    "number as a header name": (flow(f"{URL}, headers: {{90210777: x}}"), "headers.<key>"),
     "header without colon": (flow(f"{URL}, headers: {{Bearer {SECRET}}}"), "datasource.headers"),
     "headers as a list": (flow(f"{URL}, headers: ['A: {SECRET}']"), "datasource.headers"),
     "token of wrong type": (flow(f"{URL}, auth: {{token: [{SECRET}]}}"), "auth.token"),
@@ -64,6 +65,7 @@ def test_invalid_config_names_the_field_only(
     out = capsys.readouterr()
     assert field in out.err
     assert SECRET not in out.out + out.err + caplog.text
+    assert "90210777" not in out.err
 
 
 def client_for(tmp_path, datasource):

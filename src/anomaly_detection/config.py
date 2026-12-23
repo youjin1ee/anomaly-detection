@@ -320,11 +320,11 @@ class ConfigError(ValueError):
     """Why the file is invalid. Never quotes it: it may hold tokens and passwords."""
 
 
-def _key(part: int | str) -> str:
+def _key(part: int | str, parent: int | str) -> str:
     """One step of an error location. A secret can end up as a key (`{token:abc}`,
     `headers: {abc}`), so only field names and near misses of them are shown."""
-    if isinstance(part, int):
-        return str(part)
+    if isinstance(part, int):  # detectors is the only list; elsewhere an integer is a key
+        return str(part) if parent == "detectors" else "<key>"
     name, colon, _ = part.partition(":")
     models = (Config, Defaults, ServerConfig, DatasourceConfig, AuthConfig, TLSConfig)
     models += (DetectorConfig, ModelConfig, ToleranceConfig)
@@ -365,6 +365,7 @@ def load_config(path: str | Path) -> Config:
     except ValidationError as exc:
         reasons = []
         for error in exc.errors(include_input=False):
-            where = ".".join(map(_key, error["loc"]))
+            loc = error["loc"]
+            where = ".".join(map(_key, loc, ("", *loc)))
             reasons.append(f"{where}: {error['msg']}" if where else error["msg"])
         raise ConfigError("; ".join(reasons)) from None

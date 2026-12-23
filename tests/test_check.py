@@ -187,6 +187,15 @@ def test_series_only_a_longer_look_finds_do_not_count(fake_prom, tmp_path, capsy
     assert "returns no series" in out
 
 
+def test_live_series_without_history_is_not_ready(fake_prom, tmp_path, capsys):
+    history = store(8 * 86400)
+    live = store(0, series=2)
+    fake_prom.handler = lambda p, q: history(p, q) if p.endswith("_range") else live(p, q)
+    code, out = check(config(tmp_path, fake_prom.url), capsys)
+    assert code == 0, out
+    assert "short history: 1 of 2 series" in out
+
+
 def test_no_series_blocks(fake_prom, tmp_path, capsys):
     fake_prom.handler = lambda p, q: (200, vector() if p.endswith("/query") else matrix())
     code, out = check(config(tmp_path, fake_prom.url), capsys)

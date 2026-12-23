@@ -161,13 +161,14 @@ def check_detector(
                 f"Set backfill to more than {_span((need - 1) * st.interval)}",
             )
         )
-    keys = sorted(alive)[:cap]  # the ones `run` keeps
-    lengths = [len(alive[key]) for key in keys]
+    # the ones `run` keeps: those with history first, then live ones without any, in label order
+    keys = (sorted(alive) + sorted(fresh - alive.keys()))[:cap]
+    lengths = [len(alive.get(key, ())) for key in keys]
     ready = sum(n >= need for n in lengths)
     if lengths and ready == len(lengths):
         out.append(("OK", f"history covers the {needed} this model needs"))
         return out, kept
-    stored = (len(longer[key][0] if key in longer else alive[key]) for key in keys)
+    stored = (len(longer[key][0] if key in longer else alive.get(key, ())) for key in keys)
     if need > replayed and keys and all(n >= need for n in stored):
         out.append(("OK", "the store has that much history: a longer backfill is enough"))
     best = max((n for n in lengths if n < need), default=0)

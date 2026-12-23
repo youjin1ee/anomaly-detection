@@ -79,7 +79,7 @@ detectors:
   - name: request_rate_drop
     query: sum(rate(http_requests_total[5m]))
     direction: below    # above | below | both
-    min_expected: 1     # ignore drops while traffic is this low
+    min_expected: 1     # ignore drops while the expected traffic is below this
 ```
 
 Alert on the result as you would on any other metric:

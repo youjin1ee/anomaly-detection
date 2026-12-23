@@ -16,6 +16,8 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_D
 cd "$repo"
 uv sync --frozen
 run() { "$repo/.venv/bin/python" -m "$@"; }
+# a file appears under its name only when it is complete, so a stopped download is retried
+fetch() { [ -f "$1" ] || { curl -fsSL -o "$1.part" "$2" && mv "$1.part" "$1"; }; }
 
 [ -d "$data/nab/data" ] || run anomaly_detection.harness.nab_cli fetch --dest "$data/nab"
 if [ ! -d "$data/smd/test" ]; then
@@ -25,12 +27,10 @@ if [ ! -d "$data/smd/test" ]; then
   mkdir -p "$data" && mv "$tmp/OmniAnomaly-$SMD_REF/ServerMachineDataset" "$data/smd"
   rm -rf "$tmp"
 fi
-if [ ! -f "$data/psm/test_label.csv" ]; then
-  mkdir -p "$data/psm"
-  for f in train.csv test.csv test_label.csv; do
-    curl -fsSL -o "$data/psm/$f" "https://raw.githubusercontent.com/eBay/RANSynCoders/$PSM_REF/data/$f"
-  done
-fi
+mkdir -p "$data/psm"
+for f in train.csv test.csv test_label.csv; do
+  fetch "$data/psm/$f" "https://raw.githubusercontent.com/eBay/RANSynCoders/$PSM_REF/data/$f"
+done
 
 # AWS RCF: the jars and hashes of the Dockerfile, and the Java bridge
 if [ -z "${ANOMALY_AWSRCF_HOME:-}" ]; then
@@ -38,7 +38,7 @@ if [ -z "${ANOMALY_AWSRCF_HOME:-}" ]; then
   mkdir -p "$ANOMALY_AWSRCF_HOME"
   sed -n "/<<'LIST'/,/^LIST\$/{//!p;}" Dockerfile | while read -r path sha; do
     jar=$ANOMALY_AWSRCF_HOME/${path##*/}
-    [ -f "$jar" ] || curl -fsSL -o "$jar" "https://repo1.maven.org/maven2/$path"
+    fetch "$jar" "https://repo1.maven.org/maven2/$path"
     echo "$sha  $jar" | sha256sum -c --quiet -
   done
   [ -f "$ANOMALY_AWSRCF_HOME/awsrcf-bridge.jar" ] || sh scripts/build-awsrcf-bridge.sh "$ANOMALY_AWSRCF_HOME"

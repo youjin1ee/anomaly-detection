@@ -20,5 +20,7 @@ cp_jars=$(ls "$home"/*.jar | grep -v awsrcf-bridge | tr '\n' ':')
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 "$javac" --release 17 -cp "$cp_jars" -d "$tmp" "$here/sidecar/awsrcf/AwsRcfBridge.java"
-"$(dirname "$javac")/jar" cf "$home/awsrcf-bridge.jar" -C "$tmp" .
+# renamed when complete, so an interrupted build is not taken for a finished one
+"$(dirname "$javac")/jar" cf "$home/awsrcf-bridge.jar.part" -C "$tmp" .
+mv "$home/awsrcf-bridge.jar.part" "$home/awsrcf-bridge.jar"
 echo "wrote $home/awsrcf-bridge.jar"

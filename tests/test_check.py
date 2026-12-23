@@ -76,7 +76,8 @@ def test_backfill_shorter_than_the_model_needs(fake_prom, tmp_path, capsys):
     code, out = check(path, capsys)
     assert code == 0, out
     assert "backfill 1d replays 1441 samples" in out
-    assert "history covers" in out  # raising the backfill is enough
+    assert "a longer backfill is enough" in out
+    assert "short history: 0 of 1 series" in out  # with the backfill as it is
 
 
 def test_series_over_the_cap(fake_prom, tmp_path, capsys):

@@ -120,8 +120,11 @@ def check_detector(
             history = since(st.backfill)  # a store may refuse the wider look that `run` never takes
     except QueryError as exc:
         return [*out, ("FAIL", "history: " + _explain(exc, ds))], 0
+    first = math.floor((now - st.backfill) / st.interval) * st.interval  # where `run` starts
     alive = {
-        key: points for key, (points, _) in history.items() if end - points[-1][0] <= st.stale_after
+        key: points
+        for key, (points, _) in history.items()
+        if end - points[-1][0] <= st.stale_after and points[-1][0] >= first
     }
     fresh = {s.labels for s in current if st.current(end, s.timestamp)}
     count = len(fresh)

@@ -126,6 +126,21 @@ def test_store_that_refuses_more_than_the_backfill_still_passes(fake_prom, tmp_p
     assert "short history: 0 of 1 series" in out
 
 
+def test_series_that_ended_before_the_backfill_window_is_not_counted(fake_prom, tmp_path, capsys):
+    def handler(path, q):
+        if path.endswith("/query"):
+            return 200, vector()
+        start, last = float(q["start"]), time.time() - 600
+        ticks = [start + k * 60 for k in range(int((last - start) / 60) + 1)]
+        return 200, matrix(({"i": "0"}, [(t, "1") for t in ticks]))
+
+    fake_prom.handler = handler
+    path = config(tmp_path, fake_prom.url, model="seasonal", backfill="5m")
+    code, out = check(path, capsys)
+    assert code == 1
+    assert "returns no series" in out
+
+
 def test_no_series_blocks(fake_prom, tmp_path, capsys):
     fake_prom.handler = lambda p, q: (200, vector() if p.endswith("/query") else matrix())
     code, out = check(config(tmp_path, fake_prom.url), capsys)

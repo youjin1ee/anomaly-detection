@@ -36,6 +36,10 @@ BAD = {
         flow(f'{URL}, auth: {{type: bearer, token: "{SECRET}\\n"}}'),
         "auth.token",
     ),
+    "token with leading space": (
+        flow(f"{URL}, auth: {{type: bearer, token: ' {SECRET}'}}"),
+        "auth.token",
+    ),
     "header with newline": (flow(f'{URL}, headers: {{X-Key: "{SECRET}\\n"}}'), "headers.X-Key"),
     "unclosed quote": (f'datasource:\n  auth:\n    token: "{SECRET}\n', "in token"),
     "second colon": (f"datasource:\n  auth:\n    password: {SECRET}: x\n", "in password"),
@@ -92,6 +96,15 @@ def test_store_echoing_a_secret_is_masked(fake_prom, tmp_path, auth):
     with pytest.raises(QueryError, match="HTTP 401") as error:
         client.query_instant("up", 1)
     assert SECRET[:4] not in str(error.value)
+
+
+def test_token_file_with_two_lines_is_refused_without_quoting_it(tmp_path):
+    token = tmp_path / "token"
+    token.write_text(f"{SECRET}\n{SECRET}\n")
+    auth = f"auth: {{type: bearer, token_file: '{token}'}}"
+    with pytest.raises(ValueError, match="token_file") as error:
+        client_for(tmp_path, f"url: 'http://x', {auth}")
+    assert SECRET not in str(error.value)
 
 
 @pytest.mark.parametrize(("kind", "key"), [("bearer", "token"), ("basic", "password")])

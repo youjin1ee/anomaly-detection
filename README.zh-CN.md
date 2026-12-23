@@ -72,7 +72,7 @@ detectors:
   - name: request_rate_drop
     query: sum(rate(http_requests_total[5m]))
     direction: below    # above | below | both
-    min_expected: 1     # 流量低于该值时忽略下降
+    min_expected: 1     # 预期流量低于该值时忽略下降
 ```
 
 告警的写法和其他指标一样：

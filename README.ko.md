@@ -72,7 +72,7 @@ detectors:
   - name: request_rate_drop
     query: sum(rate(http_requests_total[5m]))
     direction: below    # above | below | both
-    min_expected: 1     # 트래픽이 이보다 적을 때는 감소를 무시합니다
+    min_expected: 1     # 예상 트래픽이 이보다 적으면 감소를 무시합니다
 ```
 
 알림은 다른 메트릭과 똑같이 설정합니다.

@@ -86,6 +86,21 @@ def test_series_over_the_cap(fake_prom, tmp_path, capsys):
     assert "3 series now, only 2 are kept" in out
 
 
+def test_readiness_is_about_the_series_the_cap_keeps(fake_prom, tmp_path, capsys):
+    short, long = store(3600, series=2), store(8 * 86400, series=2)
+
+    def handler(path, q):
+        status, body = long(path, q)
+        if path.endswith("/query_range"):  # series 0 is new, series 1 is not
+            body["data"]["result"][0] = short(path, q)[1]["data"]["result"][0]
+        return status, body
+
+    fake_prom.handler = handler
+    code, out = check(config(tmp_path, fake_prom.url, max_series=1), capsys)
+    assert code == 0, out
+    assert "short history: 0 of 1 series" in out
+
+
 def test_no_series_blocks(fake_prom, tmp_path, capsys):
     fake_prom.handler = lambda p, q: (200, vector() if p.endswith("/query") else matrix())
     code, out = check(config(tmp_path, fake_prom.url), capsys)

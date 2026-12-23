@@ -121,9 +121,11 @@ def check_detector(
     if window > st.backfill:
         with suppress(QueryError):
             longer = since(window)
-    alive = {
-        key: points for key, (points, _) in history.items() if end - points[-1][0] <= st.stale_after
-    }
+
+    def still_there(found: dict) -> dict:
+        return {k: p for k, (p, _) in found.items() if end - p[-1][0] <= st.stale_after}
+
+    alive = still_there(history)
     fresh = {s.labels for s in current if st.current(end, s.timestamp)}
     count = len(fresh)
     cap = st.max_series
@@ -161,15 +163,17 @@ def check_detector(
                 f"Set backfill to more than {_span((need - 1) * st.interval)}",
             )
         )
-    # the ones `run` keeps: those with history first, then live ones without any, in label order
-    keys = (sorted(alive) + sorted(fresh - alive.keys()))[:cap]
-    lengths = [len(alive.get(key, ())) for key in keys]
+    def replayable(found: dict) -> list[int]:
+        # of the series `run` keeps: those with history first, then live ones without, by label
+        keys = (sorted(found) + sorted(fresh - found.keys()))[:cap]
+        return [len(found.get(key, ())) for key in keys]
+
+    lengths = replayable(alive)
     ready = sum(n >= need for n in lengths)
     if lengths and ready == len(lengths):
         out.append(("OK", f"history covers the {needed} this model needs"))
         return out, kept
-    stored = (len(longer[key][0] if key in longer else alive.get(key, ())) for key in keys)
-    if need > replayed and keys and all(n >= need for n in stored):
+    if need > replayed and lengths and all(n >= need for n in replayable(still_there(longer))):
         out.append(("OK", "the store has that much history: a longer backfill is enough"))
     best = max((n for n in lengths if n < need), default=0)
     start = datetime.fromtimestamp(now + (need - best) * st.interval, UTC)

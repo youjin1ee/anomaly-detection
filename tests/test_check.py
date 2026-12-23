@@ -216,6 +216,22 @@ def test_longer_backfill_advice_follows_the_series_it_would_keep(fake_prom, tmp_
     assert "a longer backfill is enough" not in out
 
 
+def test_no_longer_backfill_advice_when_the_longer_look_finds_nothing(fake_prom, tmp_path, capsys):
+    history = store(8 * 86400)
+
+    def handler(path, q):
+        if path.endswith("/query"):
+            return 200, vector()
+        if float(q["end"]) - float(q["start"]) > 1.5 * 86400:
+            return 200, matrix()
+        return history(path, q)
+
+    fake_prom.handler = handler
+    code, out = check(config(tmp_path, fake_prom.url, model="seasonal", backfill="1d"), capsys)
+    assert code == 0, out
+    assert "a longer backfill is enough" not in out
+
+
 def test_no_series_blocks(fake_prom, tmp_path, capsys):
     fake_prom.handler = lambda p, q: (200, vector() if p.endswith("/query") else matrix())
     code, out = check(config(tmp_path, fake_prom.url), capsys)

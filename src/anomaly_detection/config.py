@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 import re
+from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -320,11 +321,17 @@ class ConfigError(ValueError):
 
 
 def _key(part: int | str) -> str:
-    """One step of an error location. A typo such as `{token:abc}` makes the secret a key."""
-    match = re.match(r"([A-Za-z0-9_.-]+)(:|$)", str(part))
-    if not match:
+    """One step of an error location. A secret can end up as a key (`{token:abc}`,
+    `headers: {abc}`), so only field names and near misses of them are shown."""
+    if isinstance(part, int):
+        return str(part)
+    name, colon, _ = part.partition(":")
+    models = (Config, Defaults, ServerConfig, DatasourceConfig, AuthConfig, TLSConfig)
+    models += (DetectorConfig, ModelConfig, ToleranceConfig)
+    fields = {field for model in models for field in model.model_fields}
+    if not (re.fullmatch(r"[a-z_]+", name) and get_close_matches(name, fields, 1, 0.8)):
         return "<key>"
-    return match[1] + ("..." if match[2] else "")
+    return name + ("..." if colon else "")
 
 
 def _yaml_reason(exc: yaml.MarkedYAMLError, text: str) -> str:

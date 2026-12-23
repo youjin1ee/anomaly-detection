@@ -162,14 +162,15 @@ def check_detector(
             )
         )
     keys = sorted(alive)[:cap]  # the ones `run` keeps
-    lengths = [len(longer[key][0] if key in longer else alive[key]) for key in keys]
+    lengths = [len(alive[key]) for key in keys]
     ready = sum(n >= need for n in lengths)
     if lengths and ready == len(lengths):
         out.append(("OK", f"history covers the {needed} this model needs"))
         return out, kept
-    # of a series still short, only what `run` replays counts toward the start
-    short = (len(alive[key]) for key, n in zip(keys, lengths, strict=True) if n < need)
-    best = max(short, default=0)
+    stored = (len(longer[key][0] if key in longer else alive[key]) for key in keys)
+    if need > replayed and keys and all(n >= need for n in stored):
+        out.append(("OK", "the store has that much history: a longer backfill is enough"))
+    best = max((n for n in lengths if n < need), default=0)
     start = datetime.fromtimestamp(now + (need - best) * st.interval, UTC)
     out.append(
         (

@@ -232,6 +232,13 @@ def test_no_longer_backfill_advice_when_the_longer_look_finds_nothing(fake_prom,
     assert "a longer backfill is enough" not in out
 
 
+def test_stale_after_shorter_than_interval_blocks(fake_prom, tmp_path, capsys):
+    fake_prom.handler = store(8 * 86400)
+    code, out = check(config(tmp_path, fake_prom.url, stale_after="30s"), capsys)
+    assert code == 1
+    assert "stale_after is shorter than interval" in out
+
+
 def test_no_series_blocks(fake_prom, tmp_path, capsys):
     fake_prom.handler = lambda p, q: (200, vector() if p.endswith("/query") else matrix())
     code, out = check(config(tmp_path, fake_prom.url), capsys)

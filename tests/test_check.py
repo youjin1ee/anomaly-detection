@@ -1,3 +1,4 @@
+import re
 import time
 
 import pytest
@@ -139,6 +140,23 @@ def test_series_that_ended_before_the_backfill_window_is_not_counted(fake_prom, 
     code, out = check(path, capsys)
     assert code == 1
     assert "returns no series" in out
+
+
+def test_start_estimate_counts_only_what_the_backfill_replays(fake_prom, tmp_path, capsys):
+    def handler(path, q):
+        now = time.time()
+        if path.endswith("/query"):
+            return 200, vector(({"i": "0"}, float(q["time"]), "1"))
+        start, end = float(q["start"]), float(q["end"])
+        ticks = [start + k * 60 for k in range(int((end - start) / 60) + 1)]
+        # one day of full history, then a sample every 20 minutes
+        kept = [t for t in ticks if now - 2 * 86400 < t < now - 86400 - 60 or int(t / 60) % 20 == 0]
+        return 200, matrix(({"i": "0"}, [(t, "1") for t in kept if t > now - 2 * 86400]))
+
+    fake_prom.handler = handler
+    code, out = check(config(tmp_path, fake_prom.url, model="seasonal", backfill="1d"), capsys)
+    assert code == 0, out
+    assert re.search(r"the next longest has 7[23]\.", out), out
 
 
 def test_no_series_blocks(fake_prom, tmp_path, capsys):

@@ -168,7 +168,14 @@ def check_detector(
     if lengths and ready == len(lengths):
         out.append(("OK", f"history covers the {needed} this model needs"))
         return out, kept
-    best = min(max((n for n in lengths if n < need), default=0), replayed)  # what `run` replays
+    best = max(  # of a series still short, only what `run` replays counts toward the start
+        (
+            sum(tick >= first for tick, _ in alive[key])
+            for key in sorted(alive)[:cap]
+            if len(alive[key]) < need
+        ),
+        default=0,
+    )
     start = datetime.fromtimestamp(now + (need - best) * st.interval, UTC)
     out.append(
         (

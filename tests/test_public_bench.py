@@ -1,7 +1,9 @@
 import numpy as np
+import pytest
 
+from anomaly_detection.harness import public_bench
 from anomaly_detection.harness.public_bench import replay, summarize_dataset, unit_counts
-from anomaly_detection.models import create_model
+from anomaly_detection.models import create_model, ensemble
 from anomaly_detection.pipeline import SeriesPipeline
 
 
@@ -44,3 +46,10 @@ def test_summary_pairs_the_bootstrap_with_the_ensemble():
     out = summarize_dataset([[unit] * 6], ["ensemble", "fixed"], boot=20)
     assert out["ensemble"]["warning"]["f1_ci"] == [1.0, 1.0]
     assert out["fixed"]["warning"]["ensemble_minus_ci"] == [1.0, 1.0]
+
+
+def test_cost_refuses_a_method_whose_member_is_off(monkeypatch):
+    monkeypatch.setitem(ensemble._DOWN, "awsrcf-nab", "no JVM")
+    monkeypatch.setattr(public_bench, "training_samples", lambda interval: 60)
+    with pytest.raises(RuntimeError, match="members unavailable"):
+        public_bench._cost(("awsrcf-nab", np.arange(100.0), 1))

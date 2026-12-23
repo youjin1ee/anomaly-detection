@@ -107,15 +107,19 @@ def replay(
             if res is not None:
                 out[m]["tier"][i], out[m]["score"][i] = res.tier, res.score
     for m, model in models.items():
-        # a member that is off would silently turn a method into another one
-        if model._down:
-            raise RuntimeError(f"{m}: members unavailable: {model._down}")
+        _require_members(m, model)
     for m, model in models.items():
         # no threshold (too few calibration scores of its members) means it can never alert
         out[m]["calibrated"] = math.isfinite(model._thr[0])
     for s in shared.values():
         getattr(s.model, "close", lambda: None)()
     return out
+
+
+def _require_members(method: str, model) -> None:
+    # a member that is off would silently turn a method into another one
+    if model._down:
+        raise RuntimeError(f"{method}: members unavailable: {model._down}")
 
 
 def training_samples(interval: float) -> int:
@@ -403,11 +407,14 @@ def _cost(job: tuple[str, np.ndarray, int]) -> dict:
     for m in models:
         for i in range(n0):
             m.update(i * STEP_SECONDS, float(values[i]))
+    for m in (warm, *models):
+        _require_members(method, m)
     memory = (_rss_with_children() - before) / copies
     t0 = time.perf_counter()
     for i in range(n0, len(values)):
         models[0].update(i * STEP_SECONDS, float(values[i]))
     ms = (time.perf_counter() - t0) / (len(values) - n0) * 1000
+    _require_members(method, models[0])  # it can also fail while being measured
     return {"ms_per_sample": round(ms, 3), "mb_per_series": round(memory, 2)}
 
 

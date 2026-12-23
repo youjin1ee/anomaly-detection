@@ -91,6 +91,7 @@ def test_url_credentials_are_sent_but_not_logged(fake_prom, tmp_path, caplog):
         f"auth: {{type: bearer, token: {SECRET}}}",
         f"auth: {{type: basic, username: u, password: {SECRET}}}",
         f"headers: {{X-Key: {SECRET}}}",
+        f"auth: {{type: basic, username: {SECRET}, password: ''}}",
         f"headers: {{authorization: Bearer {SECRET}}}",
     ],
 )

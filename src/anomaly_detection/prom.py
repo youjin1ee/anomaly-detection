@@ -159,6 +159,8 @@ class PromClient:
             body = None
         if resp.status_code != 200 or not isinstance(body, dict) or body.get("status") != "success":
             detail = body.get("error") if isinstance(body, dict) else resp.text
+            if not isinstance(detail, str):  # printed as an object, a secret is escaped
+                detail = "no error message"
             # Mask before cutting, so that no half of a secret is left over.
             raise QueryError(f"HTTP {resp.status_code}: {self._scrub(str(detail))[:200]}")
         if not isinstance(body.get("data"), dict):

@@ -101,6 +101,17 @@ def test_readiness_is_about_the_series_the_cap_keeps(fake_prom, tmp_path, capsys
     assert "short history: 0 of 1 series" in out
 
 
+def test_series_with_history_only_count_toward_the_total_cap(fake_prom, tmp_path, capsys):
+    history = store(8 * 86400, series=2)
+    fake_prom.handler = lambda p, q: history(p, q) if p.endswith("_range") else (200, vector())
+    path = config(tmp_path, fake_prom.url)
+    with open(path, "a") as f:
+        f.write("defaults: {max_series_total: 1}\n")
+    code, out = check(path, capsys)
+    assert code == 0, out
+    assert "2 series over all detectors, only 1 are kept" in out
+
+
 def test_no_series_blocks(fake_prom, tmp_path, capsys):
     fake_prom.handler = lambda p, q: (200, vector() if p.endswith("/query") else matrix())
     code, out = check(config(tmp_path, fake_prom.url), capsys)

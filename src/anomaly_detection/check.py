@@ -114,8 +114,10 @@ def check_detector(
     alive = {
         key: points for key, (points, _) in history.items() if end - points[-1][0] <= st.stale_after
     }
-    count = sum(st.current(end, s.timestamp) for s in current)
+    fresh = {s.labels for s in current if st.current(end, s.timestamp)}
+    count = len(fresh)
     cap = st.max_series
+    kept = min(len(fresh | alive.keys()), cap)  # backfill gives recent history a slot too
     if not count and not alive:
         why = "the query returns no series: check the metric and label names"
         if current:
@@ -138,7 +140,7 @@ def check_detector(
 
     if need is None:
         out.append(("WARN", "this model gives no score within 30 days of samples"))
-        return out, min(count, cap)
+        return out, kept
     needed = f"{need} samples ({_span((need - 1) * st.interval)} at {_span(st.interval)})"
     if need > replayed:
         out.append(
@@ -153,7 +155,7 @@ def check_detector(
     ready = sum(n >= need for n in lengths)
     if lengths and ready == len(lengths):
         out.append(("OK", f"history covers the {needed} this model needs"))
-        return out, min(count, cap)
+        return out, kept
     best = max((n for n in lengths if n < need), default=0)
     start = datetime.fromtimestamp(now + (need - best) * st.interval, UTC)
     out.append(
@@ -164,7 +166,7 @@ def check_detector(
             f"{start:%Y-%m-%d %H:%M} UTC if samples keep arriving",
         )
     )
-    return out, min(count, cap)
+    return out, kept
 
 
 def check_store(config: Config) -> int:

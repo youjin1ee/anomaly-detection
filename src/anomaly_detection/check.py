@@ -7,6 +7,7 @@ import socket
 import ssl
 import time
 from collections.abc import Iterator
+from contextlib import suppress
 from datetime import UTC, datetime
 from urllib.parse import urlsplit, urlunsplit
 
@@ -112,14 +113,12 @@ def check_detector(
         return runner._history(st, math.floor((now - seconds) / st.interval) * st.interval, end)
 
     try:
-        try:
-            history = since(window)
-        except QueryError:
-            if window == st.backfill:
-                raise
-            history = since(st.backfill)  # a store may refuse the wider look that `run` never takes
+        history = since(st.backfill)  # what `run` asks for
     except QueryError as exc:
         return [*out, ("FAIL", "history: " + _explain(exc, ds))], 0
+    if window > st.backfill:
+        with suppress(QueryError):  # a store may refuse the wider look that `run` never takes
+            history = since(window)
     first = math.floor((now - st.backfill) / st.interval) * st.interval  # where `run` starts
     alive = {
         key: points

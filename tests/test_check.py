@@ -159,6 +159,20 @@ def test_start_estimate_counts_only_what_the_backfill_replays(fake_prom, tmp_pat
     assert re.search(r"the next longest has 7[23]\.", out), out
 
 
+def test_refused_backfill_range_blocks_even_if_a_wider_one_answers(fake_prom, tmp_path, capsys):
+    history = store(8 * 86400)
+
+    def handler(path, q):
+        if path.endswith("_range") and float(q["end"]) - float(q["start"]) < 1.5 * 86400:
+            return 400, {"status": "error", "error": "refused"}
+        return history(path, q)
+
+    fake_prom.handler = handler
+    code, out = check(config(tmp_path, fake_prom.url, backfill="1d"), capsys)
+    assert code == 1
+    assert "history: query failed: HTTP 400: refused" in out
+
+
 def test_no_series_blocks(fake_prom, tmp_path, capsys):
     fake_prom.handler = lambda p, q: (200, vector() if p.endswith("/query") else matrix())
     code, out = check(config(tmp_path, fake_prom.url), capsys)

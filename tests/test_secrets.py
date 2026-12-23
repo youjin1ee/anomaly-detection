@@ -110,6 +110,13 @@ def test_token_file_with_two_lines_is_refused_without_quoting_it(tmp_path):
     assert SECRET not in str(error.value)
 
 
+def test_store_echoing_a_token_given_as_url_user_name_is_masked(fake_prom, tmp_path):
+    fake_prom.handler = lambda p, q: (401, {"status": "error", "error": f"bad {SECRET}"})
+    client = client_for(tmp_path, f"url: '{fake_prom.url.replace('//', f'//{SECRET}@')}'")
+    with pytest.raises(QueryError, match="bad \\*\\*\\*"):
+        client.query_instant("up", 1)
+
+
 @pytest.mark.parametrize(("kind", "key"), [("bearer", "token"), ("basic", "password")])
 def test_unreadable_secret_file_does_not_quote_the_path(tmp_path, kind, key):
     auth = f"auth: {{type: {kind}, username: u, {key}_file: {SECRET}}}"

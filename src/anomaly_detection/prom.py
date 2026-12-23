@@ -105,6 +105,9 @@ class PromClient:
         auth: httpx.Auth | None = None
         # What a store might echo back in an error body.
         secrets = list(cfg.headers.values())
+        for name, value in cfg.headers.items():
+            if name.lower() == "authorization":  # a store may echo the credential alone
+                secrets.append(value.split(None, 1)[-1] if value else "")
         basic: tuple[str, str] | None = None
         if cfg.auth.type == "bearer" and cfg.protocol != "mcp":
             secrets.append(cfg.auth.resolve_token())

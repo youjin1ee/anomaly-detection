@@ -39,7 +39,7 @@ curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_score{detec
 把 `examples/quickstart/config.yaml` 中的查询换成你的指标，然后运行：
 
 ```sh
-docker compose down -v   # 演示环境占用同一个端口
+docker compose down   # 仍在 examples/compose 中执行：停止演示环境，它占用同一个端口
 cd ../quickstart
 export METRICS_URL=http://host.docker.internal:9090   # 本机上的 Prometheus
 docker compose build

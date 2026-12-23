@@ -39,7 +39,7 @@ curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_score{detec
 `examples/quickstart/config.yaml`의 쿼리를 원하는 메트릭으로 바꾼 다음 실행합니다.
 
 ```sh
-docker compose down -v   # 데모와 같은 포트를 사용합니다
+docker compose down   # examples/compose에서 실행해 데모를 내립니다. 같은 포트를 사용합니다
 cd ../quickstart
 export METRICS_URL=http://host.docker.internal:9090   # 이 장비에서 실행 중인 Prometheus
 docker compose build

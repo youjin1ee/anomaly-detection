@@ -19,12 +19,18 @@ run() { "$repo/.venv/bin/python" -m "$@"; }
 # a file appears under its name only when it is complete, so a stopped download is retried
 fetch() { [ -f "$1" ] || { curl -fsSL -o "$1.part" "$2" && mv "$1.part" "$1"; }; }
 
-[ -d "$data/nab/data" ] || run anomaly_detection.harness.nab_cli fetch --dest "$data/nab"
+# data sets are unpacked beside their place and renamed, so a stopped run never leaves half of one
+mkdir -p "$data"
+if [ ! -d "$data/nab/data" ]; then
+  rm -rf "$data/nab.part"
+  run anomaly_detection.harness.nab_cli fetch --dest "$data/nab.part"
+  mv "$data/nab.part" "$data/nab"
+fi
 if [ ! -d "$data/smd/test" ]; then
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d "$data/tmp.XXXXXX")
   curl -fsSL "https://codeload.github.com/NetManAIOps/OmniAnomaly/tar.gz/$SMD_REF" |
     tar -xz -C "$tmp" "OmniAnomaly-$SMD_REF/ServerMachineDataset"
-  mkdir -p "$data" && mv "$tmp/OmniAnomaly-$SMD_REF/ServerMachineDataset" "$data/smd"
+  mv "$tmp/OmniAnomaly-$SMD_REF/ServerMachineDataset" "$data/smd"
   rm -rf "$tmp"
 fi
 mkdir -p "$data/psm"

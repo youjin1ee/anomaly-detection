@@ -51,5 +51,6 @@ def test_summary_pairs_the_bootstrap_with_the_ensemble():
 def test_cost_refuses_a_method_whose_member_is_off(monkeypatch):
     monkeypatch.setitem(ensemble._DOWN, "awsrcf-nab", "no JVM")
     monkeypatch.setattr(public_bench, "training_samples", lambda interval: 60)
+    monkeypatch.setattr(public_bench, "_rss_with_children", lambda: 0.0)  # reads Linux /proc
     with pytest.raises(RuntimeError, match="members unavailable"):
         public_bench._cost(("awsrcf-nab", np.arange(100.0), 1))

@@ -120,12 +120,12 @@ class PromClient:
         self._base = urlunsplit(parts._replace(netloc=host))
         if userinfo:
             user, _, password = userinfo.partition(":")
-            # with no password the user name is the token
-            secrets += [password] if password else [user, unquote(user)]
+            secrets.append(password)
             basic = basic or (unquote(user), unquote(password))
         if basic:
             auth = httpx.BasicAuth(*basic)
-            secrets += [basic[1], base64.b64encode(":".join(basic).encode()).decode()]
+            # with no password the user name is the token
+            secrets += [basic[1] or basic[0], base64.b64encode(":".join(basic).encode()).decode()]
         self._secrets = sorted(filter(None, secrets), key=len, reverse=True)
         self._http = httpx.Client(
             headers=headers,

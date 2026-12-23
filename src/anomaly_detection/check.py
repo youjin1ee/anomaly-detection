@@ -106,6 +106,9 @@ def check_detector(
     out = [("OK", "store reachable and the query is accepted")]
 
     need = samples_needed(st)
+    if st.stale_after < st.interval and need != 1:
+        why = "stale_after is shorter than interval: every model is dropped before its next sample"
+        return [*out, ("FAIL", why)], 0
     replayed = math.floor(st.backfill / st.interval) + 1
     window = max(st.backfill, ((need or 1) - 1) * st.interval)
 

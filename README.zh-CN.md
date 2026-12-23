@@ -119,7 +119,7 @@ groups:
 
 检出率与误报的关系，越靠左上越好。
 
-其他数据集上的结果有好有坏。NAB 的 critical 告警与其他模型没有明显差别；在 SMD 全部 28 台机器的 warning 告警上，Sub-PCA 和静态阈值都优于默认模型。NAB 上的精确率也只有 0.27，告警规则需要按实际环境调整。选择默认模型时用到了 NAB、SMD 和 PSM，因此这些数字对它有利，而且其中不包含 LLM 指标。
+其他数据集上的结果有好有坏。NAB 的 critical 告警与其他模型没有明显差别；在 SMD 全部 28 台机器的 warning 告警上，Sub-PCA 和静态阈值都优于默认模型。NAB 上 warning 告警的精确率也只有 0.27，告警规则需要按实际环境调整。选择默认模型时用到了 NAB、SMD 和 PSM，因此这些数字对它有利，而且其中不包含 LLM 指标。
 
 处理一个样本的 CPU 时间，默认模型为 0.19 ms，rrcf 为 5.18 ms。完整结果和复现脚本见 [docs/benchmark.md](docs/benchmark.md)。
 

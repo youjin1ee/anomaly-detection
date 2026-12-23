@@ -127,8 +127,8 @@ F1 for each data set, higher is better. The lines are 95% intervals.
 Anomalies caught against false alerts. The upper left corner is best.
 
 The other data sets are less clear cut. Critical alerts on NAB are a tie, and on SMD both Sub-PCA
-and static limits beat the default on warning alerts across all 28 machines. Precision on NAB is
-also only 0.27, so expect to tune your alert rules. We used NAB, SMD and PSM when choosing the
+and static limits beat the default on warning alerts across all 28 machines. Precision of NAB
+warning alerts is also only 0.27, so expect to tune your alert rules. We used NAB, SMD and PSM when choosing the
 default model, so these numbers favour it, and none of them contains LLM metrics.
 
 The default model takes 0.19 ms of CPU per sample, against 5.18 ms for rrcf. The full results and

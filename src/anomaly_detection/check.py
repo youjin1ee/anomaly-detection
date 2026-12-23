@@ -116,14 +116,13 @@ def check_detector(
         history = since(st.backfill)  # what `run` asks for
     except QueryError as exc:
         return [*out, ("FAIL", "history: " + _explain(exc, ds))], 0
+    # A longer look only tells whether a longer backfill would help; a store may refuse it.
+    longer = history
     if window > st.backfill:
-        with suppress(QueryError):  # a store may refuse the wider look that `run` never takes
-            history = since(window)
-    first = math.floor((now - st.backfill) / st.interval) * st.interval  # where `run` starts
+        with suppress(QueryError):
+            longer = since(window)
     alive = {
-        key: points
-        for key, (points, _) in history.items()
-        if end - points[-1][0] <= st.stale_after and points[-1][0] >= first
+        key: points for key, (points, _) in history.items() if end - points[-1][0] <= st.stale_after
     }
     fresh = {s.labels for s in current if st.current(end, s.timestamp)}
     count = len(fresh)
@@ -162,19 +161,15 @@ def check_detector(
                 f"Set backfill to more than {_span((need - 1) * st.interval)}",
             )
         )
-    lengths = [len(alive[key]) for key in sorted(alive)[:cap]]  # the ones `run` keeps
+    keys = sorted(alive)[:cap]  # the ones `run` keeps
+    lengths = [len(longer[key][0] if key in longer else alive[key]) for key in keys]
     ready = sum(n >= need for n in lengths)
     if lengths and ready == len(lengths):
         out.append(("OK", f"history covers the {needed} this model needs"))
         return out, kept
-    best = max(  # of a series still short, only what `run` replays counts toward the start
-        (
-            sum(tick >= first for tick, _ in alive[key])
-            for key in sorted(alive)[:cap]
-            if len(alive[key]) < need
-        ),
-        default=0,
-    )
+    # of a series still short, only what `run` replays counts toward the start
+    short = (len(alive[key]) for key, n in zip(keys, lengths, strict=True) if n < need)
+    best = max(short, default=0)
     start = datetime.fromtimestamp(now + (need - best) * st.interval, UTC)
     out.append(
         (

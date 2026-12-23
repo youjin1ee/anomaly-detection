@@ -196,6 +196,26 @@ def test_live_series_without_history_is_not_ready(fake_prom, tmp_path, capsys):
     assert "short history: 1 of 2 series" in out
 
 
+def test_longer_backfill_advice_follows_the_series_it_would_keep(fake_prom, tmp_path, capsys):
+    history = store(8 * 86400, series=2)
+
+    def handler(path, q):
+        status, body = history(path, q)
+        if path.endswith("_range"):
+            first, second = body["data"]["result"]
+            if float(q["end"]) - float(q["start"]) <= 1.5 * 86400:
+                body["data"]["result"] = [second]
+            else:  # a longer look also finds series 0, which sorts first and is nearly empty
+                first["values"] = first["values"][-3:]
+        return status, body
+
+    fake_prom.handler = handler
+    path = config(tmp_path, fake_prom.url, model="seasonal", backfill="1d", max_series=1)
+    code, out = check(path, capsys)
+    assert code == 0, out
+    assert "a longer backfill is enough" not in out
+
+
 def test_no_series_blocks(fake_prom, tmp_path, capsys):
     fake_prom.handler = lambda p, q: (200, vector() if p.endswith("/query") else matrix())
     code, out = check(config(tmp_path, fake_prom.url), capsys)

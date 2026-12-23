@@ -22,6 +22,7 @@ from pydantic import (
 _DURATION_RE = re.compile(r"^(\d+)\s*(s|m|h|d|w)$")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_LINE_BREAKS = "\r\n\0\v\f"  # what the HTTP library refuses in a header value
 
 
 def parse_duration(value: Any) -> float:
@@ -89,7 +90,11 @@ class AuthConfig(_Strict):
 
     def resolve_token(self) -> str:
         if self.token_file:
-            return _read_secret(self.token_file, "token_file")
+            token = _read_secret(self.token_file, "token_file")
+            # The HTTP library quotes a refused header in a form that masking does not match.
+            if any(c in token for c in _LINE_BREAKS):
+                raise ValueError("datasource.auth.token_file has a line break inside the token")
+            return token
         return self.token or ""
 
     def resolve_password(self) -> str:
@@ -148,9 +153,9 @@ class DatasourceConfig(_Strict):
         # The HTTP library rejects these only when sending, and quotes the value in its error.
         values = {f"headers.{name}": value for name, value in self.headers.items()}
         if self.auth.type == "bearer" and self.auth.token:
-            values["auth.token"] = f"Bearer {self.auth.token}"
+            values["auth.token"] = self.auth.token
         for name, value in values.items():
-            if value != value.strip() or any(c in value for c in "\r\n\0\v\f"):
+            if value != value.strip() or any(c in value for c in _LINE_BREAKS):
                 raise ValueError(f"{name} has a line break or surrounding white space")
         if self.protocol == "mcp":
             if self.path_prefix:

@@ -173,7 +173,8 @@ def check_detector(
     if lengths and ready == len(lengths):
         out.append(("OK", f"history covers the {needed} this model needs"))
         return out, kept
-    if need > replayed and lengths and all(n >= need for n in replayable(still_there(longer))):
+    wider = replayable(still_there(longer))
+    if need > replayed and wider and all(n >= need for n in wider):
         out.append(("OK", "the store has that much history: a longer backfill is enough"))
     best = max((n for n in lengths if n < need), default=0)
     start = datetime.fromtimestamp(now + (need - best) * st.interval, UTC)

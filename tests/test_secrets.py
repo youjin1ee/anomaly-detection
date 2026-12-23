@@ -120,9 +120,14 @@ def test_store_echoing_a_token_given_as_url_user_name_is_masked(fake_prom, tmp_p
         client.query_instant("up", 1)
 
 
-def test_structured_store_error_is_not_quoted(fake_prom, tmp_path):
+@pytest.mark.parametrize(
+    "wrap",
+    [lambda s: {"status": "error", "error": {"got": s}}, lambda s: [s]],
+    ids=["dict", "list"],
+)
+def test_structured_store_error_is_not_quoted(fake_prom, tmp_path, wrap):
     secret = "s3cr3t\\value"
-    fake_prom.handler = lambda p, q: (401, {"status": "error", "error": {"got": secret}})
+    fake_prom.handler = lambda p, q: (401, wrap(secret))
     client = client_for(tmp_path, f"url: '{fake_prom.url}', headers: {{X-Key: '{secret}'}}")
     with pytest.raises(QueryError, match="HTTP 401: no error message"):
         client.query_instant("up", 1)

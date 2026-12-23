@@ -158,7 +158,11 @@ class PromClient:
         except ValueError:
             body = None
         if resp.status_code != 200 or not isinstance(body, dict) or body.get("status") != "success":
-            detail = body.get("error") if isinstance(body, dict) else resp.text
+            # raw text only when it is not JSON: in JSON a secret may be escaped
+            if isinstance(body, dict):
+                detail = body.get("error")
+            else:
+                detail = resp.text if body is None else None
             if not isinstance(detail, str):  # printed as an object, a secret is escaped
                 detail = "no error message"
             # Mask before cutting, so that no half of a secret is left over.

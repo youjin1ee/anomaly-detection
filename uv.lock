@@ -211,7 +211,7 @@ wheels = [
 ]
 
 [[package]]
-name = "anomaly-detection"
+name = "anomaly-detection-sidecar"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

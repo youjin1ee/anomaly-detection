@@ -30,16 +30,17 @@
 
 실제 배포 순서. 주소, 계정, 비밀은 환경별 값으로 바꿔 씀
 
+- 이미지는 공개 이미지 `ghcr.io/youjin1ee/anomaly-detection-sidecar:0.1.0`(amd64, arm64)를 씀. 클러스터가 ghcr.io에서 받지 못할 때만 아래 두 항목으로 비공개 레지스트리에 올리고 `shadow.yaml`의 `image`를 바꿈
 - 이미지 레지스트리
   - 비공개 프로젝트(`anomaly-shadow`)를 새로 만들고 그 프로젝트에만 push와 pull 권한이 있는 로봇 계정을 만듦(만료 30일)
   - 관리자 권한은 이 두 가지에만 한 번 사용. 이후 push와 클러스터 pull은 로봇 계정만 사용
   - 레지스트리 인증서가 사설 CA면 CA 인증서(공개 값)로 검증하고 검증을 끄지 않음
 - 이미지 올리기
-  - 노드 아키텍처에 맞춰 빌드(`docker buildx build --platform linux/amd64 -t <registry>/anomaly-detection:<tag> --output type=docker,dest=<tar> .`). 이미지는 tar 파일로 내보냄
+  - 노드 아키텍처에 맞춰 빌드(`docker buildx build --platform linux/amd64 -t <registry>/anomaly-detection-sidecar:<tag> --output type=docker,dest=<tar> .`). 이미지는 tar 파일로 내보냄
   - 빌드한 머신이 레지스트리 이름을 못 풀거나 sudo가 없으면 skopeo 컨테이너로 올림. `--add-host <registry-host>:<ip>`, CA 디렉터리와 위 `<tar>`를 읽기 전용으로 마운트
   - 로봇 토큰은 stdin으로만 넘김(`skopeo login --password-stdin`). 명령줄과 파일에 남기지 않음
-  - `skopeo copy docker-archive:<tar> docker://<registry>/anomaly-detection:<tag>` 뒤 `skopeo inspect`로 아키텍처 확인
-- `shadow.yaml`의 자리표시자(`<registry>`, `<tag>`, `<prometheus-service>`, `<metrics-namespace>`, `<storage-class>`)를 채움
+  - `skopeo copy docker-archive:<tar> docker://<registry>/anomaly-detection-sidecar:<tag>` 뒤 `skopeo inspect`로 아키텍처 확인
+- `shadow.yaml`의 자리표시자(`<prometheus-service>`, `<metrics-namespace>`, `<storage-class>`)를 채움
   - 비공개 프로젝트면 사이드카 파드 스펙에 `imagePullSecrets`를 추가
   - 스토리지 클래스는 PV 회수 정책을 보고 고름. Retain이면 철수 때 PV를 따로 지워야 함
 - 네임스페이스와 pull secret

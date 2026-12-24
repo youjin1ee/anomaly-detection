@@ -1,13 +1,13 @@
-# anomaly-detection
+# anomaly-detection-sidecar
 
 [English](README.md) | [한국어](README.ko.md) | 简体中文
 
-anomaly-detection 是一个为 Prometheus 增加异常检测能力的 sidecar。它会学习每个指标平时的规律，并输出可以直接用于告警的异常分数。
+anomaly-detection-sidecar 是一个为 Prometheus 增加异常检测能力的 sidecar。它会学习每个指标平时的规律，并输出可以直接用于告警的异常分数。
 
 它针对的是不会报错的故障：请求全部返回 200，延迟也正常，但 LLM 只回了两个 token 就结束，或者流量少了一半。
 
 ```text
-Prometheus  --- PromQL --->  anomaly-detection  --- /metrics --->  Prometheus  --->  Alertmanager
+Prometheus  --- PromQL --->  anomaly-detection-sidecar  --- /metrics --->  Prometheus  --->  Alertmanager
 ```
 
 - 不用逐个指标设置阈值，直接从 Prometheus 已有的历史数据中学习。
@@ -20,9 +20,9 @@ Prometheus  --- PromQL --->  anomaly-detection  --- /metrics --->  Prometheus  -
 演示环境包含 Prometheus、检测器和 21 天的示例数据，需要安装 Docker 和 Compose。
 
 ```sh
-git clone https://github.com/youjin1ee/anomaly-detection.git
-cd anomaly-detection/examples/compose
-docker compose up -d --build
+git clone https://github.com/youjin1ee/anomaly-detection-sidecar.git
+cd anomaly-detection-sidecar/examples/compose
+docker compose up -d
 
 # 等待 4 条序列都变为 1
 curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_detector_ready'
@@ -42,7 +42,6 @@ curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_score{detec
 docker compose down   # 仍在 examples/compose 中执行：停止演示环境，它占用同一个端口
 cd ../quickstart
 export METRICS_URL=http://host.docker.internal:9090   # 本机上的 Prometheus
-docker compose build
 docker compose run --rm detector validate --config /etc/anomaly-detection/config.yaml --check
 docker compose up -d
 ```

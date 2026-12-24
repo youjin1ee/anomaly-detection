@@ -1,13 +1,13 @@
-# anomaly-detection
+# anomaly-detection-sidecar
 
 [English](README.md) | 한국어 | [简体中文](README.zh-CN.md)
 
-anomaly-detection은 Prometheus에 이상 탐지를 더해 주는 사이드카입니다. 메트릭마다 평소 패턴을 학습하고, 알림에 바로 쓸 수 있는 이상 점수를 내보냅니다.
+anomaly-detection-sidecar은 Prometheus에 이상 탐지를 더해 주는 사이드카입니다. 메트릭마다 평소 패턴을 학습하고, 알림에 바로 쓸 수 있는 이상 점수를 내보냅니다.
 
 에러로 드러나지 않는 장애를 잡으려고 만들었습니다. 요청은 전부 200이고 지연 시간도 정상인데 LLM이 두 토큰만 답하고 끝나거나, 트래픽이 절반으로 줄어든 경우입니다.
 
 ```text
-Prometheus  --- PromQL --->  anomaly-detection  --- /metrics --->  Prometheus  --->  Alertmanager
+Prometheus  --- PromQL --->  anomaly-detection-sidecar  --- /metrics --->  Prometheus  --->  Alertmanager
 ```
 
 - 메트릭마다 임계값을 정할 필요가 없습니다. Prometheus에 쌓인 기록으로 학습합니다.
@@ -20,9 +20,9 @@ Prometheus  --- PromQL --->  anomaly-detection  --- /metrics --->  Prometheus  -
 데모를 실행하면 Prometheus와 탐지기, 21일 치 예제 데이터가 함께 준비됩니다. Docker와 Compose가 필요합니다.
 
 ```sh
-git clone https://github.com/youjin1ee/anomaly-detection.git
-cd anomaly-detection/examples/compose
-docker compose up -d --build
+git clone https://github.com/youjin1ee/anomaly-detection-sidecar.git
+cd anomaly-detection-sidecar/examples/compose
+docker compose up -d
 
 # 시계열 4개가 모두 1이 될 때까지 기다립니다
 curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_detector_ready'
@@ -42,7 +42,6 @@ curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_score{detec
 docker compose down   # examples/compose에서 실행해 데모를 내립니다. 같은 포트를 사용합니다
 cd ../quickstart
 export METRICS_URL=http://host.docker.internal:9090   # 이 장비에서 실행 중인 Prometheus
-docker compose build
 docker compose run --rm detector validate --config /etc/anomaly-detection/config.yaml --check
 docker compose up -d
 ```

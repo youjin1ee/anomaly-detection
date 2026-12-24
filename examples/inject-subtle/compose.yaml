@@ -22,7 +22,7 @@ services:
       - vmdata:/storage
 
   detector:
-    image: anomaly-detection:inject-lab
+    image: anomaly-detection-sidecar:inject-lab
     network_mode: host
     cpuset: ${CPUSET:-12-19}
     volumes:

@@ -69,7 +69,7 @@ class TSPulseEngine:
         except ImportError as exc:  # pragma: no cover - depends on the environment
             raise ImportError(
                 "the tspulse model needs the optional dependencies: "
-                "pip install 'anomaly-detection[tspulse]'"
+                "run `uv sync --extra tspulse` in a checkout"
             ) from exc
         self._torch = torch
         self._stitch = patchwise_stitched_reconstruction

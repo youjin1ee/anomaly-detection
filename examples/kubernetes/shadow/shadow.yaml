@@ -3,7 +3,6 @@
 # Nothing is wired to alerting. Compare the stored anomaly_tier with your existing alerts later.
 #
 # Placeholders to replace before applying:
-#   <registry>/anomaly-detection:<tag>   detector image (linux/amd64 on amd64 nodes)
 #   <metrics-namespace>, <prometheus-service>   read-only query endpoint of the existing store
 #   <storage-class>                      a class that can serve a small RWO volume
 #
@@ -148,7 +147,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: anomaly-detection
-          image: <registry>/anomaly-detection:<tag>
+          image: ghcr.io/youjin1ee/anomaly-detection-sidecar:0.1.0
           args: ["run", "--config", "/etc/anomaly-detection/config.yaml"]
           ports: [{name: metrics, containerPort: 8080}]
           volumeMounts:

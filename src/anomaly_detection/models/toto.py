@@ -1,6 +1,6 @@
 """Toto 2.0 forecast-band model (Datadog, Apache-2.0 code and weights).
 
-Optional: needs the `toto` extra (`pip install anomaly-detection[toto]`), which brings torch and
+Optional: needs the `toto` extra (`uv sync --extra toto` in a checkout), which brings torch and
 the `toto-2` package. Importing this module does not import torch; it is loaded the first time
 a model is created.
 
@@ -60,7 +60,7 @@ class TotoEngine:
         except ImportError as exc:  # pragma: no cover - depends on the environment
             raise RuntimeError(
                 "the toto model needs the optional dependencies: "
-                "pip install 'anomaly-detection[toto]'"
+                "run `uv sync --extra toto` in a checkout"
             ) from exc
         self._torch = torch
         if threads:

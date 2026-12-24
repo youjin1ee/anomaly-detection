@@ -1,5 +1,5 @@
 [project]
-name = "anomaly-detection"
+name = "anomaly-detection-sidecar"
 version = "0.1.0"
 description = "Generic anomaly detection sidecar for Prometheus-compatible metric stores"
 readme = "README.md"

@@ -311,7 +311,7 @@ observability metrics (Apache-2.0), one univariate series per variate, and adds 
 domain and metric type breakdowns, simultaneous alerts and an experiment that calibrates a
 per series threshold to a false alarm budget. Method and numbers:
 [results/m4-boom.md](results/m4-boom.md). The data stays outside the repository
-(`pip install 'anomaly-detection[boom]'` for the arrow reader).
+(`uv sync --extra boom` in a checkout for the arrow reader).
 
 ```sh
 uv run anomaly-detection-boom /path/to/boom --cache-dir cache --out-dir out --tag subset \

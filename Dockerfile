@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-arch: docker buildx build --platform linux/amd64,linux/arm64 -t anomaly-detection .
+# Multi-arch: docker buildx build --platform linux/amd64,linux/arm64 -t anomaly-detection-sidecar .
 FROM python:3.12-slim AS build
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never PIP_NO_CACHE_DIR=1
 # Static musl uv: the glibc wheel from pip segfaults under qemu-user (amd64 cross build on arm64).
@@ -50,7 +50,7 @@ RUN sh /src/scripts/build-awsrcf-bridge.sh /awsrcf/jars \
 FROM python:3.12-slim
 # The expression covers what this file adds. LicenseRef-Debian-base stands for the packages of the
 # base image, see /usr/share/doc/*/copyright. GHCR shows at most 256 characters of it.
-LABEL org.opencontainers.image.source="https://github.com/youjin1ee/anomaly-detection" \
+LABEL org.opencontainers.image.source="https://github.com/youjin1ee/anomaly-detection-sidecar" \
       org.opencontainers.image.description="Anomaly detection sidecar for Prometheus-compatible metric stores" \
       org.opencontainers.image.licenses="Apache-2.0 AND MIT AND BSD-2-Clause AND BSD-3-Clause AND 0BSD AND Zlib AND CC0-1.0 AND MPL-2.0 AND PSF-2.0 AND BSD-3-Clause-Open-MPI AND GPL-2.0-only WITH Classpath-exception-2.0 AND GPL-3.0-or-later WITH GCC-exception-3.1 AND LicenseRef-Debian-base"
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app

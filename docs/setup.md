@@ -7,7 +7,7 @@ The detector reads from a store that speaks the Prometheus HTTP API and exposes 
 - [Kubernetes](#kubernetes)
 - [Python from a checkout](#python-from-a-checkout)
 
-No public container image is published yet: you build it from this repository.
+The container image is `ghcr.io/youjin1ee/anomaly-detection-sidecar:0.1.0` (amd64 and arm64).
 
 ## How much history do I need?
 
@@ -59,8 +59,8 @@ roughly when scoring starts.
 Needs Docker with Compose. From the repository root:
 
 ```sh
-git clone https://github.com/youjin1ee/anomaly-detection.git
-cd anomaly-detection/examples/quickstart
+git clone https://github.com/youjin1ee/anomaly-detection-sidecar.git
+cd anomaly-detection-sidecar/examples/quickstart
 ```
 
 1. In `config.yaml`, replace the query with one that exists in your store.
@@ -70,10 +70,9 @@ cd anomaly-detection/examples/quickstart
    export METRICS_URL=http://host.docker.internal:9090
    ```
 
-3. Build, check, start:
+3. Check, start:
 
    ```sh
-   docker compose build
    docker compose run --rm detector validate --config /etc/anomaly-detection/config.yaml --check
    docker compose up -d
    ```
@@ -92,7 +91,7 @@ in `config.yaml` to keep `/metrics` private):
 
 ```sh
 docker run -d --name anomaly-detection --network host -e METRICS_URL=http://127.0.0.1:9090 \
-  -v "$PWD/config.yaml:/etc/anomaly-detection/config.yaml:ro" anomaly-detection:local
+  -v "$PWD/config.yaml:/etc/anomaly-detection/config.yaml:ro" ghcr.io/youjin1ee/anomaly-detection-sidecar:0.1.0
 docker exec anomaly-detection anomaly-detection validate \
   --config /etc/anomaly-detection/config.yaml --check
 ```
@@ -113,18 +112,9 @@ networks:
 [`examples/kubernetes/sidecar.yaml`](../examples/kubernetes/sidecar.yaml) runs the detector plus a
 small Prometheus that keeps the scores for one day. Your own store is only read.
 
-1. Build and push an image your cluster can pull, on the architecture of your nodes:
-
-   ```sh
-   docker build -t <registry>/anomaly-detection:<tag> .
-   docker push <registry>/anomaly-detection:<tag>
-   ```
-
-   For a local kind cluster, skip the push and run `kind load docker-image <name>:<tag>`.
-
-2. `cp examples/kubernetes/sidecar.yaml my-detector.yaml`, then edit the `image`,
-   `datasource.url` (for example `http://<service>.<namespace>.svc:9090`) and the detector query.
-3. Apply and check from inside the pod, so DNS and network policies are the real ones:
+1. `cp examples/kubernetes/sidecar.yaml my-detector.yaml`, then edit `datasource.url` (for example
+   `http://<service>.<namespace>.svc:9090`) and the detector query.
+2. Apply and check from inside the pod, so DNS and network policies are the real ones:
 
    ```sh
    kubectl create namespace anomaly-detection
@@ -134,7 +124,7 @@ small Prometheus that keeps the scores for one day. Your own store is only read.
      anomaly-detection validate --config /etc/anomaly-detection/config.yaml --check
    ```
 
-4. It works when the check passes and the rollout finishes (ready means the backfill is done):
+3. It works when the check passes and the rollout finishes (ready means the backfill is done):
 
    ```sh
    kubectl -n anomaly-detection rollout status deploy/metrics-store --timeout=15m
@@ -168,8 +158,8 @@ volumes:
 Needs Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-git clone https://github.com/youjin1ee/anomaly-detection.git
-cd anomaly-detection
+git clone https://github.com/youjin1ee/anomaly-detection-sidecar.git
+cd anomaly-detection-sidecar
 uv sync
 cp examples/quickstart/config.yaml my-config.yaml   # replace the query
 export METRICS_URL=http://localhost:9090
@@ -274,5 +264,5 @@ Messages from `validate --check` and the log.
 | `backfill ... replays N samples, this model needs` | raise `backfill` for that detector |
 | `ensemble member awsrcf-nab is off` | no JVM: use the container image, or see Python from a checkout |
 | `backfill of <name> failed, retrying` (log) | same causes as above; run the check |
-| `ImagePullBackOff` or `InvalidImageName` | replace `<registry>/anomaly-detection:<tag>` with an image you pushed |
+| `ImagePullBackOff` or `InvalidImageName` | the node must be able to pull `ghcr.io/youjin1ee/anomaly-detection-sidecar:0.1.0`; check the name in `image` and access to ghcr.io |
 | `/readyz` says `backfill not complete` | still replaying, or the store query fails: read the log |

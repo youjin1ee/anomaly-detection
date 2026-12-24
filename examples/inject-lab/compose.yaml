@@ -24,7 +24,7 @@ services:
 
   detector:
     # A tag of its own, so a build here never replaces an image other stacks use.
-    image: anomaly-detection:inject-lab
+    image: anomaly-detection-sidecar:inject-lab
     build:
       context: ../..
     network_mode: host

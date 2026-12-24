@@ -1,15 +1,15 @@
-# anomaly-detection
+# anomaly-detection-sidecar
 
 English | [한국어](README.ko.md) | [简体中文](README.zh-CN.md)
 
-anomaly-detection is a sidecar that adds anomaly detection to Prometheus. It learns what each of
-your metrics normally looks like and exports an anomaly score that you can alert on.
+anomaly-detection-sidecar is a sidecar that adds anomaly detection to Prometheus. It learns what
+each of your metrics normally looks like and exports an anomaly score that you can alert on.
 
 We built it for failures that never show up as errors: every request returns 200, latency is fine,
 but the LLM has started answering in two tokens, or half of the traffic is gone.
 
 ```text
-Prometheus  --- PromQL --->  anomaly-detection  --- /metrics --->  Prometheus  --->  Alertmanager
+Prometheus  --- PromQL --->  anomaly-detection-sidecar  --- /metrics --->  Prometheus  --->  Alertmanager
 ```
 
 - No thresholds to pick per metric. It learns from the history already in Prometheus.
@@ -23,9 +23,9 @@ The demo starts Prometheus, the detector and a generator with 21 days of sample 
 Docker with Compose.
 
 ```sh
-git clone https://github.com/youjin1ee/anomaly-detection.git
-cd anomaly-detection/examples/compose
-docker compose up -d --build
+git clone https://github.com/youjin1ee/anomaly-detection-sidecar.git
+cd anomaly-detection-sidecar/examples/compose
+docker compose up -d
 
 # Wait until all four series report 1
 curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_detector_ready'
@@ -45,7 +45,6 @@ Replace the query in `examples/quickstart/config.yaml` with one of your metrics,
 docker compose down   # still in examples/compose: stop the demo, it uses the same port
 cd ../quickstart
 export METRICS_URL=http://host.docker.internal:9090   # Prometheus on this machine
-docker compose build
 docker compose run --rm detector validate --config /etc/anomaly-detection/config.yaml --check
 docker compose up -d
 ```

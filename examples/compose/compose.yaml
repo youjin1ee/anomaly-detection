@@ -1,17 +1,18 @@
 # One Prometheus for synthetic input and detector scores.
-#   docker compose up --build
+#   docker compose up
 #   curl -X POST 'localhost:9100/fault?kind=request_drop&seconds=900'
 #   curl -Gs localhost:9090/api/v1/query --data-urlencode 'query=anomaly_score'
 name: anomaly-detection-demo
 
 x-app: &app
-  image: ${AD_IMAGE:-anomaly-detection:local}
+  image: ${AD_IMAGE:-ghcr.io/youjin1ee/anomaly-detection-sidecar:0.1.0}
   pull_policy: never
 
 services:
   generator:
     <<: *app
-    pull_policy: build
+    # Pulls the image for all three; builds it from this checkout if it cannot be pulled.
+    pull_policy: missing
     build:
       context: ../..
     entrypoint: ["python", "-m", "anomaly_detection.harness.demo_exporter"]

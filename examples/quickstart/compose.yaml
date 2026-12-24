@@ -1,13 +1,12 @@
 # Only the detector, against a store you already run.
 #   export METRICS_URL=http://host.docker.internal:9090   # a store on this machine
-#   docker compose build
 #   docker compose run --rm detector validate --config /etc/anomaly-detection/config.yaml --check
 #   docker compose up -d
 name: anomaly-detection
 
 services:
   detector:
-    image: ${AD_IMAGE:-anomaly-detection:local}
+    image: ${AD_IMAGE:-ghcr.io/youjin1ee/anomaly-detection-sidecar:0.1.0}
     build:
       context: ../..
     environment:

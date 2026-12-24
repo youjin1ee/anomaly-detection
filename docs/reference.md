@@ -79,20 +79,23 @@ does not migrate or remove existing history.
 Only the empty, offline demo store gets a recent seed. The detector forgets a series
 after a 30-minute gap. A long interruption can therefore require another training period.
 Use a fresh Compose project to start a new demo, for example
-`docker compose -p another-demo up -d --build` after stopping the old one.
+`docker compose -p another-demo up -d` after stopping the old one.
 Never import overlapping blocks into a live store. See the
 [Prometheus backfill guidance](https://prometheus.io/docs/prometheus/latest/storage/#backfilling-from-openmetrics-format).
 
 ## Container image and Kubernetes
 
-No public container image is published yet: build it yourself (multi-arch Dockerfile, non-root, Python 3.12 slim, plus a jlink Java runtime and
-the AWS RCF jars for the default ensemble; the jars are downloaded at build time and checked
-against pinned hashes):
+The public image is `ghcr.io/youjin1ee/anomaly-detection-sidecar:0.1.0` (amd64 and arm64; multi-arch Dockerfile,
+non-root, Python 3.12 slim, plus a jlink Java runtime and the AWS RCF jars for the default
+ensemble; the jars are downloaded at build time and checked against pinned hashes):
 
 ```sh
-docker buildx build --platform linux/amd64,linux/arm64 -t anomaly-detection .
-docker run --rm -v $PWD/my-config.yaml:/etc/anomaly-detection/config.yaml:ro -p 8080:8080 anomaly-detection
+docker run --rm -v $PWD/my-config.yaml:/etc/anomaly-detection/config.yaml:ro -p 8080:8080 ghcr.io/youjin1ee/anomaly-detection-sidecar:0.1.0
 ```
+
+To run local source in either Compose example, use
+`AD_IMAGE=anomaly-detection-sidecar:local docker compose up -d --build`. To build a multi-arch image:
+`docker buildx build --platform linux/amd64,linux/arm64 -t anomaly-detection-sidecar .`
 
 In Kubernetes, set the input URL to your existing query service with application history.
 The [sidecar example](../examples/kubernetes/sidecar.yaml) stores scores for one day in a pod-local

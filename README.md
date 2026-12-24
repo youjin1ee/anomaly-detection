@@ -2,8 +2,8 @@
 
 English | [한국어](README.ko.md) | [简体中文](README.zh-CN.md)
 
-anomaly-detection-sidecar is a sidecar that adds anomaly detection to Prometheus. It learns what each of
-your metrics normally looks like and exports an anomaly score that you can alert on.
+anomaly-detection-sidecar is a sidecar that adds anomaly detection to Prometheus. It learns what
+each of your metrics normally looks like and exports an anomaly score that you can alert on.
 
 We built it for failures that never show up as errors: every request returns 200, latency is fine,
 but the LLM has started answering in two tokens, or half of the traffic is gone.

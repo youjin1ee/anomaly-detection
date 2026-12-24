@@ -2,7 +2,7 @@
 
 [English](README.md) | 한국어 | [简体中文](README.zh-CN.md)
 
-anomaly-detection-sidecar은 Prometheus에 이상 탐지를 더해 주는 사이드카입니다. 메트릭마다 평소 패턴을 학습하고, 알림에 바로 쓸 수 있는 이상 점수를 내보냅니다.
+anomaly-detection-sidecar는 Prometheus에 이상 탐지를 더해 주는 사이드카입니다. 메트릭마다 평소 패턴을 학습하고, 알림에 바로 쓸 수 있는 이상 점수를 내보냅니다.
 
 에러로 드러나지 않는 장애를 잡으려고 만들었습니다. 요청은 전부 200이고 지연 시간도 정상인데 LLM이 두 토큰만 답하고 끝나거나, 트래픽이 절반으로 줄어든 경우입니다.
 

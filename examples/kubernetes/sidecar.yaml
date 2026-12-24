@@ -1,7 +1,4 @@
 # Replace before applying:
-#   <registry>/anomaly-detection:<tag>   no public image is published, build and push your own:
-#       docker build -t <registry>/anomaly-detection:<tag> .   (on the architecture of your nodes)
-#       docker push <registry>/anomaly-detection:<tag>
 #   datasource.url and the detector queries in the ConfigMap. Steps: docs/setup.md
 #
 # Point datasource.url at an existing store with application history. The small
@@ -74,7 +71,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
         - name: anomaly-detection
-          image: <registry>/anomaly-detection:<tag>
+          image: ghcr.io/youjin1ee/anomaly-detection-sidecar:0.1.0
           args: ["run", "--config", "/etc/anomaly-detection/config.yaml"]
           ports: [{name: metrics, containerPort: 8080}]
           volumeMounts:
